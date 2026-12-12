@@ -11,26 +11,85 @@ import (
 )
 
 // TransitionDuration is the global light/dark crossfade from the spec.
-const TransitionDuration = 360 * time.Millisecond
+const (
+	HoverInDuration    = 90 * time.Millisecond
+	HoverOutDuration   = 200 * time.Millisecond
+	PanelDuration      = 220 * time.Millisecond
+	TransitionDuration = 360 * time.Millisecond
+)
+
+// Metrics holds Runa's shared chrome geometry and concentric radius ladder.
+// Outer control radius minus segmented padding equals inner radius (8 - 2 = 6).
+type Metrics struct {
+	TitleBarHeight    float32
+	SidebarDefaultW   float32
+	SidebarMinW       float32
+	SidebarMaxW       float32
+	TreeRowHeight     float32
+	RadiusWindow      float32
+	RadiusModal       float32
+	RadiusControl     float32
+	RadiusInner       float32
+	SegmentedPad      float32
+	PaletteModalWidth float32
+	SearchModalWidth  float32
+	OutlineRailInset  float32
+	OutlineRailHover  float32
+}
+
+// DefaultMetrics returns the spec geometry constants from app-shell-spec.md §2.
+func DefaultMetrics() Metrics {
+	return Metrics{
+		TitleBarHeight:    38,
+		SidebarDefaultW:   240,
+		SidebarMinW:       180,
+		SidebarMaxW:       420,
+		TreeRowHeight:     28,
+		RadiusWindow:      14,
+		RadiusModal:       12,
+		RadiusControl:     8,
+		RadiusInner:       6,
+		SegmentedPad:      2,
+		PaletteModalWidth: 560,
+		SearchModalWidth:  640,
+		OutlineRailInset:  16,
+		OutlineRailHover:  40,
+	}
+}
 
 // Palette is the Runa Design System token set. Every color is concrete; the
-// tokens for chrome are the Spike 321 High-review corrections.
+// tokens cover surface layers, ink-over-ground interaction states, elevated
+// glass chrome, and Git indicator dots.
 type Palette struct {
 	Canvas             style.Color
 	SidebarTint        style.Color
+	SidebarOverlayTint style.Color
 	Surface            style.Color
 	Border             style.Color
+	BorderSubtle       style.Color
+	CheckboxBorder     style.Color
 	Text               style.Color
+	TextSecondary      style.Color
 	TextMuted          style.Color
 	Accent             style.Color
 	Selection          style.Color
 	Mark               style.Color
+	MarkText           style.Color
+	StateHover         style.Color
+	StatePressed       style.Color
+	StateSelected      style.Color
 	TopBarIconRest     style.Color
 	TopBarIconHover    style.Color
+	SegTrack           style.Color
+	SegThumb           style.Color
 	ActiveTabBg        style.Color
 	ActiveTabBorder    style.Color
+	ElevatedBg         style.Color
+	ElevatedBorder     style.Color
+	ElevatedHighlight  style.Color
 	WordBadgeBg        style.Color
-	SidebarOverlayTint style.Color
+	GitModified        style.Color
+	GitAdded           style.Color
 }
 
 // Theme is one light or dark palette.
@@ -64,41 +123,69 @@ var RunaPaperInk = Pair{
 	Light: Theme{
 		ID: IDRunaPaper, Name: "Runa Paper", Dark: false,
 		Palette: Palette{
-			Canvas:             style.Hex("#FCFCFA"),
-			SidebarTint:        style.RGBA(0xF5, 0xF5, 0xF2, 0.40),
-			Surface:            style.Hex("#F2F2EE"),
-			Border:             style.Hex("#E6E6E0"),
-			Text:               style.Hex("#1F2328"),
-			TextMuted:          style.Hex("#7A808A"),
-			Accent:             style.Hex("#3B6EF6"),
-			Selection:          style.RGBA(0x3B, 0x6E, 0xF6, 0.16),
-			Mark:               style.Hex("#FFF1A8"),
-			TopBarIconRest:     style.RGBA(0x7A, 0x80, 0x8A, 0.40),
-			TopBarIconHover:    style.RGBA(0x7A, 0x80, 0x8A, 0.90),
+			Canvas:             style.Hex("#FAF8F4"),
+			SidebarTint:        style.RGBA(0xF0, 0xED, 0xE6, 0.72),
+			SidebarOverlayTint: style.RGBA(0xFA, 0xF8, 0xF4, 0.22),
+			Surface:            style.Hex("#F1EFE8"),
+			Border:             style.RGBA(0x1C, 0x1B, 0x19, 0.095),
+			BorderSubtle:       style.RGBA(0x1C, 0x1B, 0x19, 0.055),
+			CheckboxBorder:     style.RGBA(0x1C, 0x1B, 0x19, 0.28),
+			Text:               style.Hex("#1C1B19"),
+			TextSecondary:      style.Hex("#585650"),
+			TextMuted:          style.Hex("#88857D"),
+			Accent:             style.Hex("#2D5DA1"),
+			Selection:          style.RGBA(0x2D, 0x5D, 0xA1, 0.15),
+			Mark:               style.Hex("#F3E5B0"),
+			MarkText:           style.Hex("#2B2410"),
+			StateHover:         style.RGBA(0x1C, 0x1B, 0x19, 0.048),
+			StatePressed:       style.RGBA(0x1C, 0x1B, 0x19, 0.085),
+			StateSelected:      style.RGBA(0x1C, 0x1B, 0x19, 0.088),
+			TopBarIconRest:     style.RGBA(0x1C, 0x1B, 0x19, 0.52),
+			TopBarIconHover:    style.RGBA(0x1C, 0x1B, 0x19, 0.90),
+			SegTrack:           style.RGBA(0x1C, 0x1B, 0x19, 0.058),
+			SegThumb:           style.Hex("#FFFFFF"),
 			ActiveTabBg:        style.Hex("#FFFFFF"),
-			ActiveTabBorder:    style.Hex("#E6E6E0"),
-			WordBadgeBg:        style.RGBA(0xFC, 0xFC, 0xFA, 0.86),
-			SidebarOverlayTint: style.RGBA(0xF5, 0xF5, 0xF2, 0.18),
+			ActiveTabBorder:    style.RGBA(0x1C, 0x1B, 0x19, 0.07),
+			ElevatedBg:         style.RGBA(0xFC, 0xFB, 0xF8, 0.88),
+			ElevatedBorder:     style.RGBA(0x1C, 0x1B, 0x19, 0.09),
+			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.75),
+			WordBadgeBg:        style.RGBA(0xFA, 0xF8, 0xF4, 0.88),
+			GitModified:        style.Hex("#B87626"),
+			GitAdded:           style.Hex("#4A8357"),
 		},
 	},
 	Dark: Theme{
 		ID: IDRunaInk, Name: "Runa Ink", Dark: true,
 		Palette: Palette{
-			Canvas:             style.Hex("#191A1D"),
-			SidebarTint:        style.RGBA(0x1E, 0x20, 0x24, 0.45),
-			Surface:            style.Hex("#23252A"),
-			Border:             style.Hex("#2C2F36"),
-			Text:               style.Hex("#E3E5E8"),
-			TextMuted:          style.Hex("#7C828E"),
-			Accent:             style.Hex("#6C9BFF"),
-			Selection:          style.RGBA(0x6C, 0x9B, 0xFF, 0.24),
-			Mark:               style.Hex("#66561E"),
-			TopBarIconRest:     style.RGBA(0xE3, 0xE5, 0xE8, 0.48),
-			TopBarIconHover:    style.RGBA(0xE3, 0xE5, 0xE8, 0.90),
-			ActiveTabBg:        style.Hex("#2B2E35"),
-			ActiveTabBorder:    style.RGBA(0xE3, 0xE5, 0xE8, 0.12),
-			WordBadgeBg:        style.RGBA(0x19, 0x1A, 0x1D, 0.80),
-			SidebarOverlayTint: style.RGBA(0x1E, 0x20, 0x24, 0.24),
+			Canvas:             style.Hex("#18191B"),
+			SidebarTint:        style.RGBA(0x1D, 0x1F, 0x23, 0.72),
+			SidebarOverlayTint: style.RGBA(0xFF, 0xFF, 0xFF, 0.015),
+			Surface:            style.Hex("#212327"),
+			Border:             style.RGBA(0xFF, 0xFF, 0xFF, 0.085),
+			BorderSubtle:       style.RGBA(0xFF, 0xFF, 0xFF, 0.050),
+			CheckboxBorder:     style.RGBA(0xE6, 0xE3, 0xDC, 0.30),
+			Text:               style.Hex("#E6E3DC"),
+			TextSecondary:      style.Hex("#A6A39B"),
+			TextMuted:          style.Hex("#76746D"),
+			Accent:             style.Hex("#76A4E6"),
+			Selection:          style.RGBA(0x76, 0xA4, 0xE6, 0.22),
+			Mark:               style.RGBA(0xD6, 0xAE, 0x52, 0.22),
+			MarkText:           style.Hex("#F2E2B6"),
+			StateHover:         style.RGBA(0xFF, 0xFF, 0xFF, 0.055),
+			StatePressed:       style.RGBA(0xFF, 0xFF, 0xFF, 0.090),
+			StateSelected:      style.RGBA(0xFF, 0xFF, 0xFF, 0.100),
+			TopBarIconRest:     style.RGBA(0xE6, 0xE3, 0xDC, 0.56),
+			TopBarIconHover:    style.RGBA(0xE6, 0xE3, 0xDC, 0.94),
+			SegTrack:           style.RGBA(0xFF, 0xFF, 0xFF, 0.060),
+			SegThumb:           style.RGBA(0xFF, 0xFF, 0xFF, 0.130),
+			ActiveTabBg:        style.Hex("#26292E"),
+			ActiveTabBorder:    style.RGBA(0xFF, 0xFF, 0xFF, 0.090),
+			ElevatedBg:         style.RGBA(0x21, 0x23, 0x28, 0.86),
+			ElevatedBorder:     style.RGBA(0xFF, 0xFF, 0xFF, 0.100),
+			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.090),
+			WordBadgeBg:        style.RGBA(0x18, 0x19, 0x1B, 0.84),
+			GitModified:        style.Hex("#D69B4F"),
+			GitAdded:           style.Hex("#6BA878"),
 		},
 	},
 }
@@ -111,19 +198,33 @@ var GitHub = Pair{
 		Palette: Palette{
 			Canvas:             style.Hex("#FFFFFF"),
 			SidebarTint:        style.RGBA(0xF6, 0xF8, 0xFA, 0.40),
+			SidebarOverlayTint: style.RGBA(0xF6, 0xF8, 0xFA, 0.18),
 			Surface:            style.Hex("#F6F8FA"),
 			Border:             style.Hex("#D0D7DE"),
+			BorderSubtle:       style.RGBA(0x1F, 0x23, 0x28, 0.06),
+			CheckboxBorder:     style.RGBA(0x1F, 0x23, 0x28, 0.30),
 			Text:               style.Hex("#1F2328"),
+			TextSecondary:      style.Hex("#424A53"),
 			TextMuted:          style.Hex("#656D76"),
 			Accent:             style.Hex("#0969DA"),
 			Selection:          style.RGBA(0x09, 0x69, 0xDA, 0.15),
 			Mark:               style.Hex("#FFF8C5"),
-			TopBarIconRest:     style.RGBA(0x65, 0x6D, 0x76, 0.40),
-			TopBarIconHover:    style.RGBA(0x65, 0x6D, 0x76, 0.90),
+			MarkText:           style.Hex("#24292F"),
+			StateHover:         style.RGBA(0x1F, 0x23, 0x28, 0.05),
+			StatePressed:       style.RGBA(0x1F, 0x23, 0x28, 0.085),
+			StateSelected:      style.RGBA(0x1F, 0x23, 0x28, 0.09),
+			TopBarIconRest:     style.RGBA(0x1F, 0x23, 0x28, 0.52),
+			TopBarIconHover:    style.RGBA(0x1F, 0x23, 0x28, 0.90),
+			SegTrack:           style.RGBA(0x1F, 0x23, 0x28, 0.06),
+			SegThumb:           style.Hex("#FFFFFF"),
 			ActiveTabBg:        style.Hex("#FFFFFF"),
 			ActiveTabBorder:    style.Hex("#D0D7DE"),
+			ElevatedBg:         style.RGBA(0xFF, 0xFF, 0xFF, 0.90),
+			ElevatedBorder:     style.RGBA(0x1F, 0x23, 0x28, 0.10),
+			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.80),
 			WordBadgeBg:        style.RGBA(0xFF, 0xFF, 0xFF, 0.86),
-			SidebarOverlayTint: style.RGBA(0xF6, 0xF8, 0xFA, 0.18),
+			GitModified:        style.Hex("#9A6700"),
+			GitAdded:           style.Hex("#1A7F37"),
 		},
 	},
 	Dark: Theme{
@@ -131,19 +232,33 @@ var GitHub = Pair{
 		Palette: Palette{
 			Canvas:             style.Hex("#0D1117"),
 			SidebarTint:        style.RGBA(0x16, 0x1B, 0x22, 0.45),
+			SidebarOverlayTint: style.RGBA(0x16, 0x1B, 0x22, 0.24),
 			Surface:            style.Hex("#161B22"),
 			Border:             style.Hex("#30363D"),
+			BorderSubtle:       style.RGBA(0xF0, 0xF6, 0xFC, 0.06),
+			CheckboxBorder:     style.RGBA(0xE6, 0xED, 0xF3, 0.30),
 			Text:               style.Hex("#E6EDF3"),
+			TextSecondary:      style.Hex("#B1BAC4"),
 			TextMuted:          style.Hex("#8D96A0"),
 			Accent:             style.Hex("#2F81F7"),
 			Selection:          style.RGBA(0x2F, 0x81, 0xF7, 0.24),
 			Mark:               style.Hex("#5D4B1F"),
-			TopBarIconRest:     style.RGBA(0xE6, 0xED, 0xF3, 0.48),
-			TopBarIconHover:    style.RGBA(0xE6, 0xED, 0xF3, 0.90),
+			MarkText:           style.Hex("#F2E2B6"),
+			StateHover:         style.RGBA(0xF0, 0xF6, 0xFC, 0.055),
+			StatePressed:       style.RGBA(0xF0, 0xF6, 0xFC, 0.09),
+			StateSelected:      style.RGBA(0xF0, 0xF6, 0xFC, 0.10),
+			TopBarIconRest:     style.RGBA(0xE6, 0xED, 0xF3, 0.56),
+			TopBarIconHover:    style.RGBA(0xE6, 0xED, 0xF3, 0.94),
+			SegTrack:           style.RGBA(0xF0, 0xF6, 0xFC, 0.06),
+			SegThumb:           style.RGBA(0xF0, 0xF6, 0xFC, 0.13),
 			ActiveTabBg:        style.Hex("#21262D"),
 			ActiveTabBorder:    style.RGBA(0xE6, 0xED, 0xF3, 0.12),
-			WordBadgeBg:        style.RGBA(0x0D, 0x11, 0x17, 0.80),
-			SidebarOverlayTint: style.RGBA(0x16, 0x1B, 0x22, 0.24),
+			ElevatedBg:         style.RGBA(0x16, 0x1B, 0x22, 0.88),
+			ElevatedBorder:     style.RGBA(0xF0, 0xF6, 0xFC, 0.10),
+			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.08),
+			WordBadgeBg:        style.RGBA(0x0D, 0x11, 0x17, 0.84),
+			GitModified:        style.Hex("#D29922"),
+			GitAdded:           style.Hex("#3FB950"),
 		},
 	},
 }
@@ -156,19 +271,33 @@ var Catppuccin = Pair{
 		Palette: Palette{
 			Canvas:             style.Hex("#EFF1F5"),
 			SidebarTint:        style.RGBA(0xE6, 0xE9, 0xEF, 0.40),
+			SidebarOverlayTint: style.RGBA(0xE6, 0xE9, 0xEF, 0.18),
 			Surface:            style.Hex("#E6E9EF"),
 			Border:             style.Hex("#D8DCE3"),
+			BorderSubtle:       style.RGBA(0x4C, 0x4F, 0x69, 0.06),
+			CheckboxBorder:     style.RGBA(0x4C, 0x4F, 0x69, 0.34),
 			Text:               style.Hex("#4C4F69"),
+			TextSecondary:      style.Hex("#5C5F77"),
 			TextMuted:          style.Hex("#6C6F85"),
-			Accent:             style.Hex("#1E66F5"),
-			Selection:          style.RGBA(0x1E, 0x66, 0xF5, 0.16),
+			Accent:             style.Hex("#1A5CD9"),
+			Selection:          style.RGBA(0x1A, 0x5C, 0xD9, 0.16),
 			Mark:               style.Hex("#F2E2B3"),
-			TopBarIconRest:     style.RGBA(0x6C, 0x6F, 0x85, 0.40),
-			TopBarIconHover:    style.RGBA(0x6C, 0x6F, 0x85, 0.90),
+			MarkText:           style.Hex("#4C4F69"),
+			StateHover:         style.RGBA(0x4C, 0x4F, 0x69, 0.055),
+			StatePressed:       style.RGBA(0x4C, 0x4F, 0x69, 0.09),
+			StateSelected:      style.RGBA(0x4C, 0x4F, 0x69, 0.095),
+			TopBarIconRest:     style.RGBA(0x4C, 0x4F, 0x69, 0.65),
+			TopBarIconHover:    style.RGBA(0x4C, 0x4F, 0x69, 0.94),
+			SegTrack:           style.RGBA(0x4C, 0x4F, 0x69, 0.065),
+			SegThumb:           style.Hex("#FFFFFF"),
 			ActiveTabBg:        style.Hex("#FFFFFF"),
 			ActiveTabBorder:    style.Hex("#D8DCE3"),
+			ElevatedBg:         style.RGBA(0xEF, 0xF1, 0xF5, 0.90),
+			ElevatedBorder:     style.RGBA(0x4C, 0x4F, 0x69, 0.10),
+			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.78),
 			WordBadgeBg:        style.RGBA(0xEF, 0xF1, 0xF5, 0.86),
-			SidebarOverlayTint: style.RGBA(0xE6, 0xE9, 0xEF, 0.18),
+			GitModified:        style.Hex("#DF8E1D"),
+			GitAdded:           style.Hex("#40A02B"),
 		},
 	},
 	Dark: Theme{
@@ -176,19 +305,33 @@ var Catppuccin = Pair{
 		Palette: Palette{
 			Canvas:             style.Hex("#1E1E2E"),
 			SidebarTint:        style.RGBA(0x18, 0x18, 0x25, 0.45),
+			SidebarOverlayTint: style.RGBA(0x18, 0x18, 0x25, 0.24),
 			Surface:            style.Hex("#313244"),
 			Border:             style.Hex("#45475A"),
+			BorderSubtle:       style.RGBA(0xCD, 0xD6, 0xF4, 0.06),
+			CheckboxBorder:     style.RGBA(0xCD, 0xD6, 0xF4, 0.30),
 			Text:               style.Hex("#CDD6F4"),
+			TextSecondary:      style.Hex("#BAC2DE"),
 			TextMuted:          style.Hex("#A6ADC8"),
 			Accent:             style.Hex("#89B4FA"),
 			Selection:          style.RGBA(0x89, 0xB4, 0xFA, 0.24),
 			Mark:               style.Hex("#6B5B2A"),
-			TopBarIconRest:     style.RGBA(0xCD, 0xD6, 0xF4, 0.48),
-			TopBarIconHover:    style.RGBA(0xCD, 0xD6, 0xF4, 0.90),
+			MarkText:           style.Hex("#F9E2AF"),
+			StateHover:         style.RGBA(0xCD, 0xD6, 0xF4, 0.055),
+			StatePressed:       style.RGBA(0xCD, 0xD6, 0xF4, 0.09),
+			StateSelected:      style.RGBA(0xCD, 0xD6, 0xF4, 0.10),
+			TopBarIconRest:     style.RGBA(0xCD, 0xD6, 0xF4, 0.56),
+			TopBarIconHover:    style.RGBA(0xCD, 0xD6, 0xF4, 0.94),
+			SegTrack:           style.RGBA(0xCD, 0xD6, 0xF4, 0.06),
+			SegThumb:           style.RGBA(0xCD, 0xD6, 0xF4, 0.13),
 			ActiveTabBg:        style.Hex("#313244"),
 			ActiveTabBorder:    style.RGBA(0xCD, 0xD6, 0xF4, 0.12),
-			WordBadgeBg:        style.RGBA(0x1E, 0x1E, 0x2E, 0.80),
-			SidebarOverlayTint: style.RGBA(0x18, 0x18, 0x25, 0.24),
+			ElevatedBg:         style.RGBA(0x24, 0x25, 0x38, 0.88),
+			ElevatedBorder:     style.RGBA(0xCD, 0xD6, 0xF4, 0.10),
+			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.08),
+			WordBadgeBg:        style.RGBA(0x1E, 0x1E, 0x2E, 0.84),
+			GitModified:        style.Hex("#F9E2AF"),
+			GitAdded:           style.Hex("#A6E3A1"),
 		},
 	},
 }
@@ -257,8 +400,8 @@ func (t Theme) ToUITheme() *ui.Theme {
 		DisableAutoDimming: true,
 		Background:         style.Transparent,
 		Surface:            p.Surface,
-		SurfaceHover:       MixColor(p.Surface, p.Text, 0.05),
-		SurfacePressed:     MixColor(p.Surface, p.Text, 0.10),
+		SurfaceHover:       CompositeOver(p.StateHover, p.Surface),
+		SurfacePressed:     CompositeOver(p.StatePressed, p.Surface),
 		Border:             p.Border,
 		Text:               p.Text,
 		TextMuted:          p.TextMuted,
@@ -276,10 +419,10 @@ func (t Theme) ToUITheme() *ui.Theme {
 		FocusRingOffset:    1,
 		Scrollbar:          p.Text.Alpha(0.28),
 		ScrollbarWidth:     6,
-		BorderStrong:       MixColor(p.Border, p.Text, 0.35),
+		BorderStrong:       CompositeOver(p.CheckboxBorder, p.Canvas),
 		Inverse:            p.Text,
 		InverseText:        p.Canvas,
-		Radius:             6,
+		Radius:             DefaultMetrics().RadiusInner,
 		FontSize:           13,
 		Font:               "",
 		Spacing:            4,
@@ -328,7 +471,7 @@ func (t Theme) ToRichtextTheme(typography Typography) *richtext.Theme {
 		Checkbox:               p.Accent,
 		Checkmark:              style.RGB(255, 255, 255),
 		QuoteBar:               p.Border,
-		QuoteText:              p.TextMuted,
+		QuoteText:              p.TextSecondary,
 		QuoteBarWidth:          3,
 		CalloutNote:            style.Hex("#4A8CF7"),
 		CalloutTip:             style.Hex("#2E9E5B"),
@@ -379,19 +522,33 @@ func (t *Transition) At(progress float32) Theme {
 	palette := Palette{
 		Canvas:             LerpColor(t.From.Palette.Canvas, t.To.Palette.Canvas, progress),
 		SidebarTint:        LerpColor(t.From.Palette.SidebarTint, t.To.Palette.SidebarTint, progress),
+		SidebarOverlayTint: LerpColor(t.From.Palette.SidebarOverlayTint, t.To.Palette.SidebarOverlayTint, progress),
 		Surface:            LerpColor(t.From.Palette.Surface, t.To.Palette.Surface, progress),
 		Border:             LerpColor(t.From.Palette.Border, t.To.Palette.Border, progress),
+		BorderSubtle:       LerpColor(t.From.Palette.BorderSubtle, t.To.Palette.BorderSubtle, progress),
+		CheckboxBorder:     LerpColor(t.From.Palette.CheckboxBorder, t.To.Palette.CheckboxBorder, progress),
 		Text:               LerpColor(t.From.Palette.Text, t.To.Palette.Text, progress),
+		TextSecondary:      LerpColor(t.From.Palette.TextSecondary, t.To.Palette.TextSecondary, progress),
 		TextMuted:          LerpColor(t.From.Palette.TextMuted, t.To.Palette.TextMuted, progress),
 		Accent:             LerpColor(t.From.Palette.Accent, t.To.Palette.Accent, progress),
 		Selection:          LerpColor(t.From.Palette.Selection, t.To.Palette.Selection, progress),
 		Mark:               LerpColor(t.From.Palette.Mark, t.To.Palette.Mark, progress),
+		MarkText:           LerpColor(t.From.Palette.MarkText, t.To.Palette.MarkText, progress),
+		StateHover:         LerpColor(t.From.Palette.StateHover, t.To.Palette.StateHover, progress),
+		StatePressed:       LerpColor(t.From.Palette.StatePressed, t.To.Palette.StatePressed, progress),
+		StateSelected:      LerpColor(t.From.Palette.StateSelected, t.To.Palette.StateSelected, progress),
 		TopBarIconRest:     LerpColor(t.From.Palette.TopBarIconRest, t.To.Palette.TopBarIconRest, progress),
 		TopBarIconHover:    LerpColor(t.From.Palette.TopBarIconHover, t.To.Palette.TopBarIconHover, progress),
+		SegTrack:           LerpColor(t.From.Palette.SegTrack, t.To.Palette.SegTrack, progress),
+		SegThumb:           LerpColor(t.From.Palette.SegThumb, t.To.Palette.SegThumb, progress),
 		ActiveTabBg:        LerpColor(t.From.Palette.ActiveTabBg, t.To.Palette.ActiveTabBg, progress),
 		ActiveTabBorder:    LerpColor(t.From.Palette.ActiveTabBorder, t.To.Palette.ActiveTabBorder, progress),
+		ElevatedBg:         LerpColor(t.From.Palette.ElevatedBg, t.To.Palette.ElevatedBg, progress),
+		ElevatedBorder:     LerpColor(t.From.Palette.ElevatedBorder, t.To.Palette.ElevatedBorder, progress),
+		ElevatedHighlight:  LerpColor(t.From.Palette.ElevatedHighlight, t.To.Palette.ElevatedHighlight, progress),
 		WordBadgeBg:        LerpColor(t.From.Palette.WordBadgeBg, t.To.Palette.WordBadgeBg, progress),
-		SidebarOverlayTint: LerpColor(t.From.Palette.SidebarOverlayTint, t.To.Palette.SidebarOverlayTint, progress),
+		GitModified:        LerpColor(t.From.Palette.GitModified, t.To.Palette.GitModified, progress),
+		GitAdded:           LerpColor(t.From.Palette.GitAdded, t.To.Palette.GitAdded, progress),
 	}
 	dark := t.From.Dark
 	id, name := t.From.ID, t.From.Name
@@ -433,6 +590,16 @@ func LerpColor(a, b style.Color, t float32) style.Color {
 
 // MixColor interpolates two concrete colors.
 func MixColor(a, b style.Color, t float32) style.Color { return LerpColor(a, b, t) }
+
+// CompositeOver alpha-composites foreground over an opaque background.
+func CompositeOver(fg, bg style.Color) style.Color {
+	alpha := float32(fg.A) / 255
+	return style.RGB(
+		lerpByte(bg.R, fg.R, alpha),
+		lerpByte(bg.G, fg.G, alpha),
+		lerpByte(bg.B, fg.B, alpha),
+	)
+}
 
 func lerpByte(a, b uint8, t float32) uint8 {
 	t = clamp01(t)

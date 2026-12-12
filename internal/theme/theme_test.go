@@ -1,6 +1,8 @@
 package theme
 
 import (
+	"math"
+	"reflect"
 	"testing"
 	"time"
 
@@ -21,24 +23,40 @@ func TestThemePalettesExactTokens(t *testing.T) {
 		got  style.Color
 		want style.Color
 	}{
-		{"paper.Canvas", paper.Palette.Canvas, style.Hex("#FCFCFA")},
-		{"paper.SidebarTint", paper.Palette.SidebarTint, style.RGBA(0xF5, 0xF5, 0xF2, 0.40)},
-		{"paper.Surface", paper.Palette.Surface, style.Hex("#F2F2EE")},
-		{"paper.Border", paper.Palette.Border, style.Hex("#E6E6E0")},
-		{"paper.Text", paper.Palette.Text, style.Hex("#1F2328")},
-		{"paper.TextMuted", paper.Palette.TextMuted, style.Hex("#7A808A")},
-		{"paper.Accent", paper.Palette.Accent, style.Hex("#3B6EF6")},
-		{"paper.Selection", paper.Palette.Selection, style.RGBA(0x3B, 0x6E, 0xF6, 0.16)},
-		{"paper.Mark", paper.Palette.Mark, style.Hex("#FFF1A8")},
-		{"ink.Canvas", ink.Palette.Canvas, style.Hex("#191A1D")},
-		{"ink.SidebarTint", ink.Palette.SidebarTint, style.RGBA(0x1E, 0x20, 0x24, 0.45)},
-		{"ink.Surface", ink.Palette.Surface, style.Hex("#23252A")},
-		{"ink.Border", ink.Palette.Border, style.Hex("#2C2F36")},
-		{"ink.Text", ink.Palette.Text, style.Hex("#E3E5E8")},
-		{"ink.TextMuted", ink.Palette.TextMuted, style.Hex("#7C828E")},
-		{"ink.Accent", ink.Palette.Accent, style.Hex("#6C9BFF")},
-		{"ink.Selection", ink.Palette.Selection, style.RGBA(0x6C, 0x9B, 0xFF, 0.24)},
-		{"ink.Mark", ink.Palette.Mark, style.Hex("#66561E")},
+		{"paper.Canvas", paper.Palette.Canvas, style.Hex("#FAF8F4")},
+		{"paper.SidebarTint", paper.Palette.SidebarTint, style.RGBA(0xF0, 0xED, 0xE6, 0.72)},
+		{"paper.Surface", paper.Palette.Surface, style.Hex("#F1EFE8")},
+		{"paper.Border", paper.Palette.Border, style.RGBA(0x1C, 0x1B, 0x19, 0.095)},
+		{"paper.CheckboxBorder", paper.Palette.CheckboxBorder, style.RGBA(0x1C, 0x1B, 0x19, 0.28)},
+		{"paper.Text", paper.Palette.Text, style.Hex("#1C1B19")},
+		{"paper.TextSecondary", paper.Palette.TextSecondary, style.Hex("#585650")},
+		{"paper.TextMuted", paper.Palette.TextMuted, style.Hex("#88857D")},
+		{"paper.Accent", paper.Palette.Accent, style.Hex("#2D5DA1")},
+		{"paper.Selection", paper.Palette.Selection, style.RGBA(0x2D, 0x5D, 0xA1, 0.15)},
+		{"paper.Mark", paper.Palette.Mark, style.Hex("#F3E5B0")},
+		{"paper.MarkText", paper.Palette.MarkText, style.Hex("#2B2410")},
+		{"paper.StateHover", paper.Palette.StateHover, style.RGBA(0x1C, 0x1B, 0x19, 0.048)},
+		{"paper.StateSelected", paper.Palette.StateSelected, style.RGBA(0x1C, 0x1B, 0x19, 0.088)},
+		{"paper.TopBarIconRest", paper.Palette.TopBarIconRest, style.RGBA(0x1C, 0x1B, 0x19, 0.52)},
+		{"paper.SegTrack", paper.Palette.SegTrack, style.RGBA(0x1C, 0x1B, 0x19, 0.058)},
+		{"paper.SegThumb", paper.Palette.SegThumb, style.Hex("#FFFFFF")},
+		{"ink.Canvas", ink.Palette.Canvas, style.Hex("#18191B")},
+		{"ink.SidebarTint", ink.Palette.SidebarTint, style.RGBA(0x1D, 0x1F, 0x23, 0.72)},
+		{"ink.Surface", ink.Palette.Surface, style.Hex("#212327")},
+		{"ink.Border", ink.Palette.Border, style.RGBA(0xFF, 0xFF, 0xFF, 0.085)},
+		{"ink.CheckboxBorder", ink.Palette.CheckboxBorder, style.RGBA(0xE6, 0xE3, 0xDC, 0.30)},
+		{"ink.Text", ink.Palette.Text, style.Hex("#E6E3DC")},
+		{"ink.TextSecondary", ink.Palette.TextSecondary, style.Hex("#A6A39B")},
+		{"ink.TextMuted", ink.Palette.TextMuted, style.Hex("#76746D")},
+		{"ink.Accent", ink.Palette.Accent, style.Hex("#76A4E6")},
+		{"ink.Selection", ink.Palette.Selection, style.RGBA(0x76, 0xA4, 0xE6, 0.22)},
+		{"ink.Mark", ink.Palette.Mark, style.RGBA(0xD6, 0xAE, 0x52, 0.22)},
+		{"ink.MarkText", ink.Palette.MarkText, style.Hex("#F2E2B6")},
+		{"ink.StateHover", ink.Palette.StateHover, style.RGBA(0xFF, 0xFF, 0xFF, 0.055)},
+		{"ink.StateSelected", ink.Palette.StateSelected, style.RGBA(0xFF, 0xFF, 0xFF, 0.100)},
+		{"ink.TopBarIconRest", ink.Palette.TopBarIconRest, style.RGBA(0xE6, 0xE3, 0xDC, 0.56)},
+		{"ink.SegTrack", ink.Palette.SegTrack, style.RGBA(0xFF, 0xFF, 0xFF, 0.060)},
+		{"ink.SegThumb", ink.Palette.SegThumb, style.RGBA(0xFF, 0xFF, 0xFF, 0.130)},
 	}
 	for _, check := range checks {
 		if check.got != check.want {
@@ -58,16 +76,12 @@ func TestThemePalettesExactTokens(t *testing.T) {
 		if !theme.Palette.Canvas.IsSet() || !theme.Palette.Text.IsSet() || !theme.Palette.Accent.IsSet() {
 			t.Fatalf("theme %s has unset core tokens", theme.ID)
 		}
-		for name, color := range map[string]style.Color{
-			"TopBarIconRest":     theme.Palette.TopBarIconRest,
-			"TopBarIconHover":    theme.Palette.TopBarIconHover,
-			"ActiveTabBg":        theme.Palette.ActiveTabBg,
-			"ActiveTabBorder":    theme.Palette.ActiveTabBorder,
-			"WordBadgeBg":        theme.Palette.WordBadgeBg,
-			"SidebarOverlayTint": theme.Palette.SidebarOverlayTint,
-		} {
+		val := reflect.ValueOf(theme.Palette)
+		typ := val.Type()
+		for idx := 0; idx < val.NumField(); idx++ {
+			color := val.Field(idx).Interface().(style.Color)
 			if !color.IsSet() {
-				t.Fatalf("theme %s token %s is unset", theme.ID, name)
+				t.Fatalf("theme %s token %s is unset", theme.ID, typ.Field(idx).Name)
 			}
 		}
 	}
@@ -87,8 +101,8 @@ func TestThemePalettesExactTokens(t *testing.T) {
 	if RunaPaperInk.Light.Palette.ActiveTabBg != style.Hex("#FFFFFF") {
 		t.Fatal("Paper active tab must be white")
 	}
-	if RunaPaperInk.Dark.Palette.ActiveTabBg != style.Hex("#2B2E35") {
-		t.Fatal("Ink active tab must be #2B2E35")
+	if RunaPaperInk.Dark.Palette.ActiveTabBg != style.Hex("#26292E") {
+		t.Fatal("Ink active tab must be #26292E")
 	}
 }
 
@@ -169,14 +183,30 @@ func TestThemeTransitionMidpoint(t *testing.T) {
 	if half.ID != IDRunaInk {
 		t.Fatalf("half ID = %s, want %s", half.ID, IDRunaInk)
 	}
-	if half.Palette.Canvas != style.RGB(0x8B, 0x8B, 0x8C) {
-		t.Fatalf("midpoint canvas = %+v, want #8B8B8C", half.Palette.Canvas)
+	wantMidCanvas := LerpColor(RunaPaperInk.Light.Palette.Canvas, RunaPaperInk.Dark.Palette.Canvas, 0.5)
+	if half.Palette.Canvas != wantMidCanvas {
+		t.Fatalf("midpoint canvas = %+v, want %+v", half.Palette.Canvas, wantMidCanvas)
 	}
-	if half.Palette.Accent != style.RGB(0x54, 0x85, 0xFB) {
-		t.Fatalf("midpoint accent = %+v, want #5485FB", half.Palette.Accent)
+	wantMidAccent := LerpColor(RunaPaperInk.Light.Palette.Accent, RunaPaperInk.Dark.Palette.Accent, 0.5)
+	if half.Palette.Accent != wantMidAccent {
+		t.Fatalf("midpoint accent = %+v, want %+v", half.Palette.Accent, wantMidAccent)
 	}
-	if half.Palette.Selection != style.RGBA(0x54, 0x85, 0xFB, 0.20) {
-		t.Fatalf("midpoint selection = %+v", half.Palette.Selection)
+	wantMidSelection := LerpColor(RunaPaperInk.Light.Palette.Selection, RunaPaperInk.Dark.Palette.Selection, 0.5)
+	if half.Palette.Selection != wantMidSelection {
+		t.Fatalf("midpoint selection = %+v, want %+v", half.Palette.Selection, wantMidSelection)
+	}
+	fromVal := reflect.ValueOf(RunaPaperInk.Light.Palette)
+	toVal := reflect.ValueOf(RunaPaperInk.Dark.Palette)
+	halfVal := reflect.ValueOf(half.Palette)
+	typ := halfVal.Type()
+	for idx := 0; idx < halfVal.NumField(); idx++ {
+		fromCol := fromVal.Field(idx).Interface().(style.Color)
+		toCol := toVal.Field(idx).Interface().(style.Color)
+		gotCol := halfVal.Field(idx).Interface().(style.Color)
+		wantCol := LerpColor(fromCol, toCol, 0.5)
+		if gotCol != wantCol {
+			t.Fatalf("Transition.At(0.5) field %s = %+v, want %+v", typ.Field(idx).Name, gotCol, wantCol)
+		}
 	}
 	after := transition.Frame(TransitionDuration)
 	if !after.Dark || after.Palette.Canvas != RunaPaperInk.Dark.Palette.Canvas {
@@ -260,5 +290,93 @@ func TestThemeTransitionPolarityFollowsTargets(t *testing.T) {
 	}
 	if got := darkToDark.At(0.5); got.ID != IDGitHubDark || got.Name != "GitHub Dark" {
 		t.Fatalf("dark->dark midpoint identity = %+v", got)
+	}
+}
+
+func srgbChannelLinear(channel uint8) float64 {
+	norm := float64(channel) / 255.0
+	if norm <= 0.03928 {
+		return norm / 12.92
+	}
+	return math.Pow((norm+0.055)/1.055, 2.4)
+}
+
+func relativeLuminance(color style.Color) float64 {
+	return 0.2126*srgbChannelLinear(color.R) +
+		0.7152*srgbChannelLinear(color.G) +
+		0.0722*srgbChannelLinear(color.B)
+}
+
+func wcagContrast(fg, bg style.Color) float64 {
+	if fg.A < 255 {
+		fg = CompositeOver(fg, bg)
+	}
+	lumA := relativeLuminance(fg)
+	lumB := relativeLuminance(bg)
+	if lumA < lumB {
+		lumA, lumB = lumB, lumA
+	}
+	return (lumA + 0.05) / (lumB + 0.05)
+}
+
+func TestAllThemesWCAGContrastLadder(t *testing.T) {
+	for _, current := range Themes() {
+		p := current.Palette
+		textRatio := wcagContrast(p.Text, p.Canvas)
+		secondaryRatio := wcagContrast(p.TextSecondary, p.Canvas)
+		mutedRatio := wcagContrast(p.TextMuted, p.Canvas)
+		accentRatio := wcagContrast(p.Accent, p.Canvas)
+		iconRestRatio := wcagContrast(p.TopBarIconRest, p.Canvas)
+		iconHoverRatio := wcagContrast(p.TopBarIconHover, p.Canvas)
+
+		if textRatio < 7.0 {
+			t.Errorf("%s Text/Canvas contrast = %.2f:1, want >= 7.0:1", current.ID, textRatio)
+		}
+		if secondaryRatio < 4.5 {
+			t.Errorf("%s TextSecondary/Canvas contrast = %.2f:1, want >= 4.5:1", current.ID, secondaryRatio)
+		}
+		if mutedRatio < 3.0 {
+			t.Errorf("%s TextMuted/Canvas contrast = %.2f:1, want >= 3.0:1", current.ID, mutedRatio)
+		}
+		if !(textRatio > secondaryRatio && secondaryRatio > mutedRatio) {
+			t.Errorf("%s contrast ladder broken: text=%.2f secondary=%.2f muted=%.2f",
+				current.ID, textRatio, secondaryRatio, mutedRatio)
+		}
+		if accentRatio < 4.5 {
+			t.Errorf("%s Accent/Canvas contrast = %.2f:1, want >= 4.5:1", current.ID, accentRatio)
+		}
+		if iconRestRatio < 3.0 {
+			t.Errorf("%s TopBarIconRest/Canvas contrast = %.2f:1, want >= 3.0:1", current.ID, iconRestRatio)
+		}
+		if iconHoverRatio <= iconRestRatio {
+			t.Errorf("%s TopBarIconHover (%.2f) must exceed TopBarIconRest (%.2f)",
+				current.ID, iconHoverRatio, iconRestRatio)
+		}
+		if p.StateSelected.A < p.StateHover.A {
+			t.Errorf("%s StateSelected alpha (%d) < StateHover alpha (%d)",
+				current.ID, p.StateSelected.A, p.StateHover.A)
+		}
+		if p.StatePressed.A < p.StateHover.A {
+			t.Errorf("%s StatePressed alpha (%d) < StateHover alpha (%d)",
+				current.ID, p.StatePressed.A, p.StateHover.A)
+		}
+	}
+}
+
+func TestDefaultMetricsConcentricInvariants(t *testing.T) {
+	metrics := DefaultMetrics()
+	if metrics.RadiusControl-metrics.SegmentedPad != metrics.RadiusInner {
+		t.Fatalf("concentric radius mismatch: control=%v pad=%v inner=%v",
+			metrics.RadiusControl, metrics.SegmentedPad, metrics.RadiusInner)
+	}
+	if !(metrics.RadiusWindow > metrics.RadiusModal && metrics.RadiusModal > metrics.RadiusControl && metrics.RadiusControl > metrics.RadiusInner) {
+		t.Fatalf("radius ladder not strictly descending: %+v", metrics)
+	}
+	if !(metrics.SidebarMinW < metrics.SidebarDefaultW && metrics.SidebarDefaultW < metrics.SidebarMaxW) {
+		t.Fatalf("sidebar bounds invalid: %+v", metrics)
+	}
+	if !(HoverInDuration < HoverOutDuration && HoverOutDuration < PanelDuration && PanelDuration < TransitionDuration) {
+		t.Fatalf("motion durations not ordered: %v %v %v %v",
+			HoverInDuration, HoverOutDuration, PanelDuration, TransitionDuration)
 	}
 }
