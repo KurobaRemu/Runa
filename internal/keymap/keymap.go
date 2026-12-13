@@ -21,6 +21,8 @@ const (
 	CmdOpenFolder         CommandID = "file.open_folder"
 	CmdSave               CommandID = "file.save"
 	CmdSaveAs             CommandID = "file.save_as"
+	CmdExportHTML         CommandID = "file.export_html"
+	CmdExportPDF          CommandID = "file.export_pdf"
 	CmdClosePaneOrTab     CommandID = "file.close_pane_or_tab"
 	CmdCloseWindow        CommandID = "file.close_window"
 	CmdReopenClosedTab    CommandID = "file.reopen_closed_tab"
@@ -265,6 +267,8 @@ func (k *Keymap) Menu() []MenuDescriptor {
 			sep,
 			{Command: CmdSave}, {Command: CmdSaveAs},
 			sep,
+			{Command: CmdExportHTML}, {Command: CmdExportPDF},
+			sep,
 			{Command: CmdClosePaneOrTab}, {Command: CmdCloseWindow}, {Command: CmdReopenClosedTab},
 		}},
 		{ID: "menu.edit", Title: "Edit", TitleZH: "编辑", Items: []MenuItem{
@@ -318,6 +322,8 @@ var commandCatalog = []commandMeta{
 	{CmdOpenFolder, "Open Folder…", "打开文件夹…", "File", []string{"workspace", "folder", "文件夹"}},
 	{CmdSave, "Save", "保存", "File", []string{"write", "disk", "保存"}},
 	{CmdSaveAs, "Save As…", "另存为…", "File", []string{"save", "copy", "另存"}},
+	{CmdExportHTML, "Export HTML…", "导出 HTML…", "File", []string{"export", "html", "web", "导出", "网页"}},
+	{CmdExportPDF, "Export PDF…", "导出 PDF…", "File", []string{"export", "pdf", "print", "导出", "打印"}},
 	{CmdClosePaneOrTab, "Close Pane or Tab", "关闭分屏或标签页", "File", []string{"close", "pane", "tab", "关闭"}},
 	{CmdCloseWindow, "Close Window", "关闭窗口", "File", []string{"close", "window", "关闭"}},
 	{CmdReopenClosedTab, "Reopen Closed Tab", "恢复关闭的标签页", "File", []string{"reopen", "restore", "恢复"}},

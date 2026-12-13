@@ -41,6 +41,8 @@ const (
 	CommandOpenFolder         Key = "command.open_folder"
 	CommandSave               Key = "command.save"
 	CommandSaveAs             Key = "command.save_as"
+	CommandExportHTML         Key = "command.export_html"
+	CommandExportPDF          Key = "command.export_pdf"
 	CommandClosePaneOrTab     Key = "command.close_pane_or_tab"
 	CommandCloseWindow        Key = "command.close_window"
 	CommandReopenClosedTab    Key = "command.reopen_closed_tab"
@@ -214,6 +216,16 @@ const (
 	StatusRenameFailed      Key = "status.rename_failed"
 	StatusWordCountZero     Key = "status.word_count_zero"
 	StatusImageSaveFailed   Key = "status.image_save_failed"
+	StatusExporting         Key = "status.exporting"
+	StatusExportSucceeded   Key = "status.export_succeeded"
+	StatusExportFailed      Key = "status.export_failed"
+	StatusExportBusy        Key = "status.export_busy"
+)
+
+// Export dialogs.
+const (
+	DialogExportHTML Key = "dialog.export_html"
+	DialogExportPDF  Key = "dialog.export_pdf"
 )
 
 // Word statistics popover.
@@ -293,6 +305,8 @@ var entries = []entry{
 	{CommandOpenFolder, "Open Folder…", "打开文件夹…"},
 	{CommandSave, "Save", "保存"},
 	{CommandSaveAs, "Save As…", "另存为…"},
+	{CommandExportHTML, "Export HTML…", "导出 HTML…"},
+	{CommandExportPDF, "Export PDF…", "导出 PDF…"},
 	{CommandClosePaneOrTab, "Close Pane or Tab", "关闭分屏或标签页"},
 	{CommandCloseWindow, "Close Window", "关闭窗口"},
 	{CommandReopenClosedTab, "Reopen Closed Tab", "恢复关闭的标签页"},
@@ -448,6 +462,12 @@ var entries = []entry{
 	{StatusRenameFailed, "Could not rename the file", "无法重命名文件"},
 	{StatusWordCountZero, "0 words", "0 字"},
 	{StatusImageSaveFailed, "Could not save the image", "无法保存图片"},
+	{StatusExporting, "Exporting…", "正在导出…"},
+	{StatusExportSucceeded, "Export complete", "导出完成"},
+	{StatusExportFailed, "Export failed", "导出失败"},
+	{StatusExportBusy, "An export is already running", "已有导出任务正在进行"},
+	{DialogExportHTML, "Export HTML", "导出 HTML"},
+	{DialogExportPDF, "Export PDF", "导出 PDF"},
 
 	{StatsTitle, "Document Statistics", "文档统计"},
 	{StatsCJK, "CJK words", "中文字数"},

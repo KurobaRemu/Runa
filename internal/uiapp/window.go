@@ -53,6 +53,7 @@ type App struct {
 	frames            atomic.Int64
 	subs              []func()
 	spelling          *spellingService
+	exports           *exportService
 }
 
 type windowHost struct {
@@ -96,6 +97,7 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 		pal: ui.NewSignal(initial.Palette), typewriter: ui.NewSignal(cfg.TypewriterMode), focus: ui.NewSignal(cfg.FocusMode),
 		cliOpen: ui.NewSignal(false), cliTitle: ui.NewSignal(""), cliBody: ui.NewSignal(""),
 		capture: opts.CaptureProxy, captureDir: opts.CaptureDir, exitAfter: opts.ExitAfter}
+	a.exports = newExportService(a)
 	a.rt = initial.ToRichtextTheme(ctrl.Typography())
 	checker := opts.SpellChecker
 	if checker == nil { checker = systemSpellChecker{} }
@@ -856,6 +858,8 @@ func (a *App) command(id keymap.CommandID) {
 	case keymap.CmdSave: _ = a.ctrl.SaveActive(a.saveAs)
 	case keymap.CmdSaveAs:
 		if path, err := a.saveAs(a.ctrl.ActiveKey()); err == nil && path != "" { _ = a.ctrl.SaveActiveAs(path) }
+	case keymap.CmdExportHTML: a.exportHTML()
+	case keymap.CmdExportPDF: a.exportPDF()
 	case keymap.CmdClosePaneOrTab:
 		a.ctrl.ClosePaneOrTab()
 		a.syncWindows()

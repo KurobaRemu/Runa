@@ -116,7 +116,7 @@ func TestCommandRegistryAndMenus(t *testing.T) {
 		seen[command.ID] = true
 	}
 	for _, id := range []CommandID{
-		CmdNewTab, CmdNewWindow, CmdOpenFile, CmdOpenFolder, CmdSave, CmdSaveAs,
+		CmdNewTab, CmdNewWindow, CmdOpenFile, CmdOpenFolder, CmdSave, CmdSaveAs, CmdExportHTML, CmdExportPDF,
 		CmdClosePaneOrTab, CmdCloseWindow, CmdReopenClosedTab, CmdSplitRight,
 		CmdSplitDown, CmdSplitDualMode, CmdQuickOpen, CmdJumpHeading,
 		CmdCommandPalette, CmdGlobalSearch, CmdFind, CmdFindReplace,
