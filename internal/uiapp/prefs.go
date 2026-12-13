@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -56,12 +57,27 @@ func (a *App) syncPrefs() {
 	if state == nil {
 		return
 	}
-	if next := a.ctrl.Config(); next != state.cfg.Peek() {
-		state.cfg.Set(next)
+	next, current := a.ctrl.Config(), state.cfg.Peek()
+	if next == current {
+		return
 	}
+	// The font text fields keep their edits in their own signals. Rebuilding
+	// the tab body for a font-only change would drop focus while the user
+	// moves from one field to the other.
+	fontOnly := next
+	fontOnly.CustomFontFamily, fontOnly.CodeFont = current.CustomFontFamily, current.CodeFont
+	if fontOnly == current {
+		return
+	}
+	state.cfg.Set(next)
 }
 
 func (a *App) openPreferences() {
+	a.closeTransientStats()
+	if a.headless {
+		a.ensurePrefs()
+		return
+	}
 	a.mu.Lock()
 	if a.prefsWin != nil {
 		win := a.prefsWin
@@ -82,6 +98,7 @@ func (a *App) openPreferences() {
 		DisableFullScreen: true, Content: ui.View(a.prefsView),
 	})
 	win.OnClosed(func() {
+		a.commitPrefsEdits()
 		a.mu.Lock()
 		if a.prefsWin == win {
 			a.prefsWin, a.prefsCtx = nil, nil
@@ -97,6 +114,7 @@ func (a *App) openPreferences() {
 		a.mu.Unlock()
 	})
 	win.OnBlur(func() {
+		a.commitPrefsEdits()
 		a.mu.Lock()
 		if a.prefsWin == win {
 			a.prefsFocused = false
@@ -134,6 +152,7 @@ func (a *App) preferencesOpen() bool {
 }
 
 func (a *App) closePreferencesIfFocused() bool {
+	a.commitPrefsEdits()
 	a.mu.Lock()
 	win, focused, closeFn := a.prefsWin, a.prefsFocused, a.closePrefsFn
 	a.mu.Unlock()
@@ -153,6 +172,15 @@ func (a *App) closePreferencesIfFocused() bool {
 		win.Close()
 	}
 	return true
+}
+
+func (a *App) commitPrefsEdits() {
+	a.mu.Lock()
+	state := a.prefsState
+	a.mu.Unlock()
+	if state != nil {
+		state.commitTextFields()
+	}
 }
 
 // applySettings persists a settings change and previews it on every window.
@@ -252,7 +280,10 @@ func (p *prefsState) tabs(lang i18n.Lang) {
 		style.Radius(8), style.Background(func() style.Color { return p.app.pal.Get().SegTrack })).Children(func() {
 		for i, key := range keys {
 			label, active := i18n.T(lang, key), i == selected
-			ui.ButtonBase().Label(label).KeepFocus().OnClick(func() { p.tab.Set(i) }).Style(
+			ui.ButtonBase().Label(label).KeepFocus().OnClick(func() {
+				p.commitTextFields()
+				p.tab.Set(i)
+			}).Style(
 				style.Width(0), style.Grow(1), style.Height(style.Fill), style.Radius(6),
 				style.Align(style.Center), style.Justify(style.Center),
 				style.Background(func() style.Color {
@@ -274,9 +305,23 @@ func (p *prefsState) tabs(lang i18n.Lang) {
 }
 
 func (p *prefsState) set(mut func(*settings.Settings)) {
-	next := p.cfg.Peek()
+	next := p.app.ctrl.Config()
 	mut(&next)
 	p.app.applySettings(next)
+}
+
+func (p *prefsState) commitTextFields() {
+	next := p.app.ctrl.Config()
+	changed := false
+	if custom := p.custom.Peek(); custom != next.CustomFontFamily {
+		next.CustomFontFamily, changed = custom, true
+	}
+	if code := p.code.Peek(); code != next.CodeFont {
+		next.CodeFont, changed = code, true
+	}
+	if changed {
+		p.app.applySettings(next)
+	}
 }
 
 func (p *prefsState) toggle(lang i18n.Lang, key i18n.Key, on bool, set func(bool)) {
@@ -362,7 +407,13 @@ func (p *prefsState) textField(lang i18n.Lang, key i18n.Key, value *ui.Signal[st
 	ui.Row().Style(style.Width(style.Fill), style.MinHeight(30), style.Align(style.Center), style.Gap(10)).Children(func() {
 		ui.Text(label).Style(style.FontSize(12.5), style.Width(150), style.Shrink(0),
 			style.TextColor(func() style.Color { return p.app.pal.Get().Text }))
-		ui.TextInput(value).Placeholder(label).OnSubmit(func() { submit(value.Get()) }).Label(label).Style(
+		input := ui.TextInput(value).Placeholder(label).OnSubmit(func() { submit(value.Get()) }).
+			OnFocus(func(focused bool) {
+				if !focused {
+					p.commitTextFields()
+				}
+			})
+		input.Label(label).Style(
 			style.Width(0), style.Grow(1), style.Height(24), style.FontSize(12), style.Padding(0, 7),
 			style.Radius(5), style.Background(func() style.Color { return p.app.pal.Get().Surface }),
 			style.BorderWidth(1), style.BorderColor(func() style.Color { return p.app.pal.Get().Border }))
@@ -493,9 +544,11 @@ func (p *prefsState) shortcuts(lang i18n.Lang) {
 		ui.Row().Style(style.Width(style.Fill), style.MinHeight(24), style.Align(style.Center), style.Gap(10)).Children(func() {
 			ui.Text(title).Style(style.FontSize(12), style.Grow(1), style.NoWrap(true),
 				style.TextColor(func() style.Color { return p.app.pal.Get().TextSecondary }))
-			ui.Text(shortcut).Style(style.FontSize(10.5), style.Padding(2, 6), style.Radius(4),
-				style.NoWrap(true), style.Background(func() style.Color { return p.app.pal.Get().Surface }),
-				style.TextColor(func() style.Color { return p.app.pal.Get().TextMuted }))
+			if strings.TrimSpace(shortcut) != "" {
+				ui.Text(shortcut).Style(style.FontSize(10.5), style.Padding(2, 6), style.Radius(4),
+					style.NoWrap(true), style.Background(func() style.Color { return p.app.pal.Get().Surface }),
+					style.TextColor(func() style.Color { return p.app.pal.Get().TextMuted }))
+			}
 		})
 	}
 }
@@ -512,6 +565,28 @@ func loadPrefsExtra(baseDir string) int {
 	}
 	return extra.PDFMargin
 }
+
+func pdfMarginInches(choice int) float64 {
+	switch choice {
+	case 0:
+		return 0.25
+	case 2:
+		return 0.75
+	default:
+		return 0.4
+	}
+}
+
+func (a *App) pdfMarginInches() float64 {
+	a.mu.Lock()
+	state := a.prefsState
+	a.mu.Unlock()
+	if state != nil {
+		return pdfMarginInches(state.margin.Peek())
+	}
+	return pdfMarginInches(loadPrefsExtra(a.ctrl.store.BaseDir()))
+}
+
 func savePrefsExtra(baseDir string, extra prefsExtra) {
 	data, err := json.Marshal(extra)
 	if err != nil {

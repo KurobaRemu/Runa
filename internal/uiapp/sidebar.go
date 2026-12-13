@@ -205,17 +205,7 @@ func (h *windowHost) outlineRow(win *shell.WindowState, md *shell.ManagedDoc, he
 		if ev.Kind != ui.PointerPress || md == nil || md.Doc == nil {
 			return
 		}
-		md.Doc.ScrollToParagraph(heading.Paragraph, richtext.ScrollNearest)
-		point := richtext.SourcePoint{Offset: heading.SourceStart}
-		md.Doc.SetSourceSelection(richtext.SourceSelection{Anchor: point, Caret: point})
-		if tab := win.ActiveTab(); tab != nil {
-			if leaf := tab.FocusedLeaf(); leaf != nil {
-				if ed, ok := h.editors[leaf.PaneID]; ok {
-					ed.Focus()
-				}
-			}
-		}
-		h.bump(h.metaRev)
+		h.jumpActiveDocument(md.CanonicalKey(), heading.SourceStart, heading.Paragraph, 0)
 	}).Children(func() {
 		if active { ui.Box().Style(style.Width(2), style.Height(14), style.Radius(2), style.Shrink(0),
 			style.Background(func() style.Color { return h.pal.Get().Accent })) }

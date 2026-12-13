@@ -72,6 +72,28 @@ func (h *windowHost) closeStats() {
 	h.focusActiveEditor()
 }
 
+// closeTopOverlay closes the topmost transient surface. The rich editor
+// consumes a bare Escape before shortcuts see it, so its OnKey calls this.
+func (h *windowHost) closeTopOverlay() bool {
+	switch {
+	case h.palette.open.Peek():
+		h.closePalette(true)
+	case h.statsOpen.Peek():
+		h.closeStats()
+	case h.cliOpen.Peek():
+		h.cliOpen.Set(false)
+	case h.renaming.Peek():
+		h.cancelRename()
+	case h.treeRenameRel.Peek() != "":
+		h.cancelTreeRename()
+	case h.findBar.open.Peek():
+		h.closeFind(true)
+	default:
+		return false
+	}
+	return true
+}
+
 func (h *windowHost) statsScrim() {
 	ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0)).
 		KeepFocus().OnPointer(func(ev ui.PointerEvent) {
@@ -136,6 +158,7 @@ func (h *windowHost) sourceToggle(lang i18n.Lang, win *shell.WindowState) {
 }
 
 func (h *windowHost) treeMenu(m *ui.Menu, tree *workspace.Tree, node *workspace.Node) {
+	h.statsOpen.Set(false)
 	lang := h.ctrl.Language()
 	m.Style(style.Padding(4), style.Radius(h.metrics.RadiusControl), style.Background(style.Palette.Surface),
 		style.BorderWidth(1), style.BorderColor(style.Palette.Border),

@@ -140,6 +140,13 @@ func (c *Controller) closeImageSources() {
 
 func (c *Controller) HandleImagePasteKey(docKey string, mode shell.PaneMode, key ui.Key, mods ui.Modifiers) bool {
 	if key != ui.KeyV || mods != ui.Cmd { return false }
+	return c.HandleImagePaste(docKey, mode)
+}
+
+// HandleImagePaste writes a clipboard holding a bare picture to disk and
+// inserts its Markdown path. It returns false when the clipboard holds no
+// picture or also holds text, leaving the paste to the editor.
+func (c *Controller) HandleImagePaste(docKey string, mode shell.PaneMode) bool {
 	c.mu.Lock(); reader := c.clipboard; c.mu.Unlock()
 	if reader == nil { return false }
 	formats := reader.Formats()
@@ -147,6 +154,10 @@ func (c *Controller) HandleImagePasteKey(docKey string, mode shell.PaneMode, key
 	data, err := reader.ReadFormat(transfer.PNG)
 	if err != nil || len(data) == 0 { c.setNotice(i18n.StatusImageSaveFailed); return true }
 	return c.savePastedImage(docKey, mode, data)
+}
+
+func (h *windowHost) handleImagePaste(docKey string, mode shell.PaneMode) bool {
+	return h.ctrl.HandleImagePaste(docKey, mode)
 }
 
 func clipboardHasText(formats []transfer.Format) bool {

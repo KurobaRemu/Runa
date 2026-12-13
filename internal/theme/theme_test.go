@@ -40,6 +40,8 @@ func TestThemePalettesExactTokens(t *testing.T) {
 		{"paper.TopBarIconRest", paper.Palette.TopBarIconRest, style.RGBA(0x1C, 0x1B, 0x19, 0.52)},
 		{"paper.SegTrack", paper.Palette.SegTrack, style.RGBA(0x1C, 0x1B, 0x19, 0.058)},
 		{"paper.SegThumb", paper.Palette.SegThumb, style.Hex("#FFFFFF")},
+		{"paper.ElevatedBg", paper.Palette.ElevatedBg, style.Hex("#FCFBF8")},
+		{"paper.SpellError", paper.Palette.SpellError, style.Hex("#D13B33")},
 		{"ink.Canvas", ink.Palette.Canvas, style.Hex("#18191B")},
 		{"ink.SidebarTint", ink.Palette.SidebarTint, style.RGBA(0x1D, 0x1F, 0x23, 0.72)},
 		{"ink.Surface", ink.Palette.Surface, style.Hex("#212327")},
@@ -57,6 +59,8 @@ func TestThemePalettesExactTokens(t *testing.T) {
 		{"ink.TopBarIconRest", ink.Palette.TopBarIconRest, style.RGBA(0xE6, 0xE3, 0xDC, 0.56)},
 		{"ink.SegTrack", ink.Palette.SegTrack, style.RGBA(0xFF, 0xFF, 0xFF, 0.060)},
 		{"ink.SegThumb", ink.Palette.SegThumb, style.RGBA(0xFF, 0xFF, 0xFF, 0.130)},
+		{"ink.ElevatedBg", ink.Palette.ElevatedBg, style.Hex("#212328")},
+		{"ink.SpellError", ink.Palette.SpellError, style.Hex("#FF6B60")},
 	}
 	for _, check := range checks {
 		if check.got != check.want {

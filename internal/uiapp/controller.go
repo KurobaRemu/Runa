@@ -627,6 +627,7 @@ func (c *Controller) EnsureSource(key string) (*richtext.SourceModeSession, erro
 	session := md.SourceSession()
 	if session == nil { return nil, errors.New("uiapp: document has no source session") }
 	if !session.Active() { if err := session.Enter(); err != nil { return nil, err } }
+	session.OnPasteImage = func() bool { return c.HandleImagePaste(key, shell.PaneSource) }
 	return session, nil
 }
 

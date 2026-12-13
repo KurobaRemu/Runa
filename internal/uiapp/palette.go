@@ -79,6 +79,7 @@ func newPaletteState() paletteState {
 }
 
 func (h *windowHost) openPalette(mode paletteMode) {
+	h.statsOpen.Set(false)
 	if h.findOpen.Peek() { h.closeFind(false) }
 	if h.palette.open.Peek() { h.closePalette(false) }
 	h.cancelPaletteSearch()
@@ -306,22 +307,11 @@ func (h *windowHost) previewPalette() {
 	md.Doc.ScrollToParagraph(results[selected].heading.Paragraph, richtext.ScrollCenter)
 }
 func (h *windowHost) jumpToHeading(heading richtext.HeadingItem) {
-	md := h.ctrl.Document(h.ctrl.ActiveKey())
-	if md == nil || md.Doc == nil { return }
-	point := richtext.SourcePoint{Offset: heading.SourceStart}
-	md.Doc.SetSourceSelection(richtext.SourceSelection{Anchor: point, Caret: point})
-	md.Doc.ScrollToParagraph(heading.Paragraph, richtext.ScrollCenter)
+	h.jumpActiveDocument(h.ctrl.ActiveKey(), heading.SourceStart, heading.Paragraph, 0)
 }
 func (h *windowHost) jumpToLine(line int) {
 	if line <= 0 { return }
-	md := h.ctrl.Document(h.ctrl.ActiveKey())
-	if md == nil || md.Doc == nil { return }
-	offset := lineOffset(md.Doc.Source(), line)
-	point := richtext.SourcePoint{Offset: offset}
-	md.Doc.SetSourceSelection(richtext.SourceSelection{Anchor: point, Caret: point})
-	if paragraph := paragraphAtSource(md.Doc, offset); paragraph >= 0 {
-		md.Doc.ScrollToParagraph(paragraph, richtext.ScrollNearest)
-	}
+	h.jumpActiveDocument(h.ctrl.ActiveKey(), -1, -1, line)
 }
 func lineOffset(source string, line int) int {
 	if line <= 1 { return 0 }
@@ -520,12 +510,23 @@ func (h *windowHost) paletteFooter() {
 			_ = h.palette.results.Get()
 			count := h.palette.total
 			if count == 0 { count = len(h.palette.results.Peek()) }
-			text := fmt.Sprintf(i18n.T(lang, i18n.PaletteResultsCount), count)
-			if h.palette.trunc { text += "+" }
-			return text
+			return paletteResultsText(lang, count, h.palette.trunc)
 		}).Style(style.FontSize(10.5), style.FontFeatures("tnum"),
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
 	})
+}
+
+func paletteResultsText(lang i18n.Lang, count int, truncated bool) string {
+	var text string
+	if count == 1 {
+		text = i18n.T(lang, i18n.PaletteResultSingular)
+	} else {
+		text = fmt.Sprintf(i18n.T(lang, i18n.PaletteResultsCount), count)
+	}
+	if truncated {
+		text += "+"
+	}
+	return text
 }
 func (h *windowHost) publishPalette() {
 	snap := paletteSnapshot{Open: h.palette.open.Peek(), Mode: h.effectivePaletteMode().String(),

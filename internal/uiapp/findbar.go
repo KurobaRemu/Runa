@@ -58,16 +58,26 @@ func (h *windowHost) finderFor(key string, doc *richtext.Document) *richtext.Fin
 	h.finders[key] = finderSlot{doc: doc, finder: finder}
 	return finder
 }
-func (h *windowHost) repaintDocEditors(key string) {
+func (h *windowHost) repaintDocEditors(key string) int {
+	repainted := 0
+	hosts := h.App.hostsList()
 	for _, win := range h.ctrl.Snapshot() {
 		for _, tab := range win.Tabs {
 			for _, id := range tab.Root.PaneIDs() {
 				leaf := tab.Leaf(id)
 				if leaf == nil || leaf.DocKey != key || leaf.Mode == shell.PaneSource { continue }
-				if ed, ok := h.editors[id]; ok { ed.Repaint() }
+				for _, host := range hosts {
+					if ed, ok := host.editors[id]; ok { ed.Repaint(); repainted++ }
+				}
 			}
 		}
 	}
+	for _, host := range hosts {
+		if host.win != nil {
+			host.win.Invalidate()
+		}
+	}
+	return repainted
 }
 func (h *windowHost) pruneFinders() {
 	for key, slot := range h.finders {
@@ -89,10 +99,26 @@ func (h *windowHost) reconcileFind() {
 		return
 	}
 	leaf := win.ActiveTab().FocusedLeaf()
-	if leaf.DocKey != h.findBar.targetKey || leaf.PaneID != h.findBar.targetPane ||
-		(leaf.Mode == shell.PaneSource) != h.findBar.source {
+	if leaf.DocKey != h.findBar.targetKey || leaf.PaneID != h.findBar.targetPane {
 		h.closeFind(false)
+		return
 	}
+	source := leaf.Mode == shell.PaneSource
+	if source == h.findBar.source {
+		return
+	}
+	h.clearFind()
+	h.findBar.source = source
+	if source {
+		h.findBar.regex.Set(false)
+		if _, err := h.ctrl.EnsureSource(h.findBar.targetKey); err != nil {
+			h.closeFind(false)
+			return
+		}
+	}
+	h.applyFind()
+	h.refreshFindStatus()
+	h.repaintDocEditors(h.findBar.targetKey)
 }
 func (h *windowHost) finderChanged(key string) {
 	h.postUI(func() {
@@ -115,6 +141,7 @@ func (h *windowHost) findTarget() (*shell.ManagedDoc, bool) {
 func (h *windowHost) openFind(replace bool) {
 	md, source := h.findTarget()
 	if md == nil { return }
+	h.statsOpen.Set(false)
 	if h.palette.open.Peek() { h.closePalette(false) }
 	win := h.ctrl.App().Window(h.id)
 	if win == nil { win = h.ctrl.App().ActiveWindow() }
@@ -192,6 +219,16 @@ func (h *windowHost) applyFind() {
 		WholeWord: opts.Whole, Regex: opts.Regex}); err != nil {
 		finder.Close()
 		h.findBar.err = i18n.FindBadPattern
+		h.repaintDocEditors(h.findBar.targetKey)
+		return
+	}
+	if current, _, _ := finder.Status(); current < 0 {
+		if sel := md.Doc.SourceSelection(); sel.Anchor.Offset != sel.Caret.Offset {
+			at := sel.Anchor
+			if sel.Caret.Offset < at.Offset { at = sel.Caret }
+			md.Doc.SetSourceSelection(richtext.SourceSelection{Anchor: at, Caret: at})
+		}
+		finder.Next()
 	}
 	h.repaintDocEditors(h.findBar.targetKey)
 }

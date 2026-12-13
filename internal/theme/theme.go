@@ -91,6 +91,7 @@ type Palette struct {
 	WordBadgeBg        style.Color
 	GitModified        style.Color
 	GitAdded           style.Color
+	SpellError         style.Color
 }
 
 // Theme is one light or dark palette.
@@ -147,12 +148,13 @@ var RunaPaperInk = Pair{
 			SegThumb:           style.Hex("#FFFFFF"),
 			ActiveTabBg:        style.Hex("#FFFFFF"),
 			ActiveTabBorder:    style.RGBA(0x1C, 0x1B, 0x19, 0.07),
-			ElevatedBg:         style.RGBA(0xFC, 0xFB, 0xF8, 0.88),
+			ElevatedBg:         style.Hex("#FCFBF8"),
 			ElevatedBorder:     style.RGBA(0x1C, 0x1B, 0x19, 0.09),
 			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.75),
 			WordBadgeBg:        style.RGBA(0xFA, 0xF8, 0xF4, 0.88),
 			GitModified:        style.Hex("#B87626"),
 			GitAdded:           style.Hex("#4A8357"),
+			SpellError:         style.Hex("#D13B33"),
 		},
 	},
 	Dark: Theme{
@@ -181,12 +183,13 @@ var RunaPaperInk = Pair{
 			SegThumb:           style.RGBA(0xFF, 0xFF, 0xFF, 0.130),
 			ActiveTabBg:        style.Hex("#26292E"),
 			ActiveTabBorder:    style.RGBA(0xFF, 0xFF, 0xFF, 0.090),
-			ElevatedBg:         style.RGBA(0x21, 0x23, 0x28, 0.86),
+			ElevatedBg:         style.Hex("#212328"),
 			ElevatedBorder:     style.RGBA(0xFF, 0xFF, 0xFF, 0.100),
 			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.090),
 			WordBadgeBg:        style.RGBA(0x18, 0x19, 0x1B, 0.84),
 			GitModified:        style.Hex("#D69B4F"),
 			GitAdded:           style.Hex("#6BA878"),
+			SpellError:         style.Hex("#FF6B60"),
 		},
 	},
 }
@@ -220,12 +223,13 @@ var GitHub = Pair{
 			SegThumb:           style.Hex("#FFFFFF"),
 			ActiveTabBg:        style.Hex("#FFFFFF"),
 			ActiveTabBorder:    style.Hex("#D0D7DE"),
-			ElevatedBg:         style.RGBA(0xFF, 0xFF, 0xFF, 0.90),
+			ElevatedBg:         style.Hex("#FFFFFF"),
 			ElevatedBorder:     style.RGBA(0x1F, 0x23, 0x28, 0.10),
 			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.80),
 			WordBadgeBg:        style.RGBA(0xFF, 0xFF, 0xFF, 0.86),
 			GitModified:        style.Hex("#9A6700"),
 			GitAdded:           style.Hex("#1A7F37"),
+			SpellError:         style.Hex("#CF222E"),
 		},
 	},
 	Dark: Theme{
@@ -254,12 +258,13 @@ var GitHub = Pair{
 			SegThumb:           style.RGBA(0xF0, 0xF6, 0xFC, 0.13),
 			ActiveTabBg:        style.Hex("#21262D"),
 			ActiveTabBorder:    style.RGBA(0xE6, 0xED, 0xF3, 0.12),
-			ElevatedBg:         style.RGBA(0x16, 0x1B, 0x22, 0.88),
+			ElevatedBg:         style.Hex("#161B22"),
 			ElevatedBorder:     style.RGBA(0xF0, 0xF6, 0xFC, 0.10),
 			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.08),
 			WordBadgeBg:        style.RGBA(0x0D, 0x11, 0x17, 0.84),
 			GitModified:        style.Hex("#D29922"),
 			GitAdded:           style.Hex("#3FB950"),
+			SpellError:         style.Hex("#FF7B72"),
 		},
 	},
 }
@@ -293,12 +298,13 @@ var Catppuccin = Pair{
 			SegThumb:           style.Hex("#FFFFFF"),
 			ActiveTabBg:        style.Hex("#FFFFFF"),
 			ActiveTabBorder:    style.Hex("#D8DCE3"),
-			ElevatedBg:         style.RGBA(0xEF, 0xF1, 0xF5, 0.90),
+			ElevatedBg:         style.Hex("#FFFFFF"),
 			ElevatedBorder:     style.RGBA(0x4C, 0x4F, 0x69, 0.10),
 			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.78),
 			WordBadgeBg:        style.RGBA(0xEF, 0xF1, 0xF5, 0.86),
 			GitModified:        style.Hex("#DF8E1D"),
 			GitAdded:           style.Hex("#40A02B"),
+			SpellError:         style.Hex("#D20F39"),
 		},
 	},
 	Dark: Theme{
@@ -327,12 +333,13 @@ var Catppuccin = Pair{
 			SegThumb:           style.RGBA(0xCD, 0xD6, 0xF4, 0.13),
 			ActiveTabBg:        style.Hex("#313244"),
 			ActiveTabBorder:    style.RGBA(0xCD, 0xD6, 0xF4, 0.12),
-			ElevatedBg:         style.RGBA(0x24, 0x25, 0x38, 0.88),
+			ElevatedBg:         style.Hex("#242538"),
 			ElevatedBorder:     style.RGBA(0xCD, 0xD6, 0xF4, 0.10),
 			ElevatedHighlight:  style.RGBA(0xFF, 0xFF, 0xFF, 0.08),
 			WordBadgeBg:        style.RGBA(0x1E, 0x1E, 0x2E, 0.84),
 			GitModified:        style.Hex("#F9E2AF"),
 			GitAdded:           style.Hex("#A6E3A1"),
+			SpellError:         style.Hex("#F38BA8"),
 		},
 	},
 }
@@ -619,6 +626,7 @@ func (t *Transition) At(progress float32) Theme {
 		WordBadgeBg:        LerpColor(t.From.Palette.WordBadgeBg, t.To.Palette.WordBadgeBg, progress),
 		GitModified:        LerpColor(t.From.Palette.GitModified, t.To.Palette.GitModified, progress),
 		GitAdded:           LerpColor(t.From.Palette.GitAdded, t.To.Palette.GitAdded, progress),
+		SpellError:         LerpColor(t.From.Palette.SpellError, t.To.Palette.SpellError, progress),
 	}
 	dark := t.From.Dark
 	id, name := t.From.ID, t.From.Name

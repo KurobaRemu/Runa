@@ -19,16 +19,16 @@ import (
 )
 
 const (
-	exportTimeout = 20 * time.Second
-	exportWidth   = 900
-	exportHeight  = 1200
-	exportMargin  = 0.4
+	exportTimeout    = 20 * time.Second
+	exportWidth      = 900
+	exportHeight     = 1200
+	defaultPDFMargin = 0.4
 )
 
 type exportService struct {
 	save  func(title i18n.Key, def, ext string) (string, error)
 	html  func(source, baseDir, title, outPath string) error
-	pdf   func(html string, headings []export.Heading, paper settings.PDFPaperSize, outPath string) error
+	pdf   func(html string, headings []export.Heading, paper settings.PDFPaperSize, margin float64, outPath string) error
 	pdfMu sync.Mutex
 }
 
@@ -36,7 +36,9 @@ func newExportService(a *App) *exportService {
 	s := &exportService{}
 	s.save = a.saveExportPath
 	s.html = a.writeHTMLExport
-	s.pdf = ExportPDFOffscreen
+	s.pdf = func(html string, headings []export.Heading, paper settings.PDFPaperSize, margin float64, outPath string) error {
+		return ExportPDFOffscreen(html, headings, paper, outPath, margin)
+	}
 	return s
 }
 
@@ -73,10 +75,11 @@ func (a *App) exportPDF() {
 	a.ctrl.setNotice(i18n.StatusExporting)
 	source, opts := md.Doc.Source(), a.exportOptions(exportBaseDir(md), stem, true)
 	paper := a.ctrl.Config().PDFPaperSize
+	margin := a.pdfMarginInches()
 	go func() {
 		defer a.exports.pdfMu.Unlock()
 		result, err := export.RenderHTML(source, opts)
-		if err == nil { err = a.exports.pdf(result.HTML, result.Headings, paper, path) }
+		if err == nil { err = a.exports.pdf(result.HTML, result.Headings, paper, margin, path) }
 		notice := i18n.StatusExportSucceeded
 		if err != nil { notice = i18n.StatusExportFailed }
 		a.updateFor(key, func() { a.ctrl.setNotice(notice) })
@@ -151,7 +154,11 @@ func ExportHTML(source, baseDir, title, outPath string) error {
 
 // ExportPDFOffscreen prints html from a hidden WKWebView, measures heading
 // positions, injects bookmarks, and writes the PDF atomically.
-func ExportPDFOffscreen(html string, headings []export.Heading, paper settings.PDFPaperSize, outPath string) error {
+func ExportPDFOffscreen(html string, headings []export.Heading, paper settings.PDFPaperSize, outPath string, margins ...float64) error {
+	margin := defaultPDFMargin
+	if len(margins) > 0 && margins[0] > 0 {
+		margin = margins[0]
+	}
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Hidden:          true,
 		Width:           exportWidth,
@@ -164,7 +171,7 @@ func ExportPDFOffscreen(html string, headings []export.Heading, paper settings.P
 	defer win.Close()
 	var canceled atomic.Bool
 	done := make(chan error, 1)
-	go func() { done <- exportPDFInWindow(win, html, headings, paper, outPath, &canceled) }()
+	go func() { done <- exportPDFInWindow(win, html, headings, paper, margin, outPath, &canceled) }()
 	select {
 	case err := <-done:
 		return err
@@ -174,14 +181,15 @@ func ExportPDFOffscreen(html string, headings []export.Heading, paper settings.P
 	}
 }
 
-func exportPDFInWindow(win *mygo.Window, html string, headings []export.Heading, paper settings.PDFPaperSize, outPath string, canceled *atomic.Bool) error {
+func exportPDFInWindow(win *mygo.Window, html string, headings []export.Heading, paper settings.PDFPaperSize,
+	margin float64, outPath string, canceled *atomic.Bool) error {
 	page := win.Page()
 	page.LoadHTML(html, "")
 	deadline := time.Now().Add(exportTimeout)
 	if err := waitForRoot(page, deadline); err != nil { return err }
 	size := paperSize(paper)
-	contentW := (size.Width - 2*exportMargin) * 96
-	contentH := (size.Height - 2*exportMargin) * 96
+	contentW := (size.Width - 2*margin) * 96
+	contentH := (size.Height - 2*margin) * 96
 	if contentW <= 0 || contentH <= 0 { return errors.New("uiapp: invalid PDF paper size") }
 	ids := make([]string, len(headings))
 	for i := range headings { ids[i] = headings[i].ID }
@@ -200,12 +208,12 @@ return JSON.stringify(ids.map(id=>{const e=document.getElementById(id);if(!e)ret
 		pos := positions[i]
 		y := max(0.0, pos[0])
 		pageIndex := max(0, int(y/contentH))
-		top := exportMargin*72 + (y-float64(pageIndex)*contentH)*0.75
+		top := margin*72 + (y-float64(pageIndex)*contentH)*0.75
 		items = append(items, export.OutlineItem{Level: h.Level, Title: h.Title, PageIndex: pageIndex, TopPt: paperH - top})
 	}
 	pdf, err := page.PrintToPDF(mygo.PDFOptions{
 		PageSize:   size,
-		Margins:    &mygo.Margins{Top: exportMargin, Right: exportMargin, Bottom: exportMargin, Left: exportMargin},
+		Margins:    &mygo.Margins{Top: margin, Right: margin, Bottom: margin, Left: margin},
 		Background: true,
 	})
 	if err != nil { return err }

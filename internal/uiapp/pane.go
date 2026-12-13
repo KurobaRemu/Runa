@@ -50,6 +50,7 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 			}
 			_ = h.ctrl.BindSource(leaf.DocKey, func() { h.bump(h.metaRev); h.scheduleSpelling(leaf.DocKey, md) })
 			h.configureSourceSession(leaf.DocKey, session)
+			session.OnPasteImage = func() bool { return h.handleImagePaste(leaf.DocKey, shell.PaneSource) }
 			var view ui.Element
 			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
 				style.Background(h.canvasColor()), style.Padding(10, 20, 10, 20)).OnPointer(func(ev ui.PointerEvent) {
@@ -59,6 +60,9 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 				}
 			}).Children(func() {
 				view = session.View().OnKey(func(ev ui.KeyEvent) bool {
+					if ev.Mods == 0 && ev.Key == ui.KeyEscape && h.closeTopOverlay() {
+						return true
+					}
 					return h.ctrl.HandleImagePasteKey(leaf.DocKey, leaf.Mode, ev.Key, ev.Mods)
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 				h.editors[leaf.PaneID] = view
@@ -105,12 +109,16 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 						NoScrollbar: true, Spans: h.spans,
 						Images: images, Invalidate: h.invalidateEditor,
 						OnKey: func(key ui.Key, mods ui.Modifiers) bool {
+							if mods == 0 && key == ui.KeyEscape && h.closeTopOverlay() {
+								return true
+							}
 							return h.ctrl.HandleImagePasteKey(leaf.DocKey, leaf.Mode, key, mods)
 						},
-						Finder:   h.finderFor(leaf.DocKey, md.Doc),
-						OnChange: func() { h.ctrl.RichChanged(leaf.DocKey); h.scheduleSpelling(leaf.DocKey, md) },
-						OnLink:   func(raw string) { _ = h.ctrl.OpenRelativeLink(raw, md.BaseDir) },
-						Spelling: h.spellingOptions(leaf.DocKey, md),
+						OnPasteImage: func() bool { return h.handleImagePaste(leaf.DocKey, shell.PaneWYSIWYG) },
+						Finder:       h.finderFor(leaf.DocKey, md.Doc),
+						OnChange:     func() { h.ctrl.RichChanged(leaf.DocKey); h.scheduleSpelling(leaf.DocKey, md) },
+						OnLink:       func(raw string) { _ = h.ctrl.OpenRelativeLink(raw, md.BaseDir) },
+						Spelling:     h.spellingOptions(leaf.DocKey, md),
 						OnViewport: func(v richtext.Viewport) {
 							if imageSource != nil { imageSource.SetViewport(v) }
 							scrolled := v.Scroll > 0.5
@@ -250,6 +258,69 @@ func (h *windowHost) configureSourceSession(key string, session *richtext.Source
 	session.State.Theme = h.theme.ToEditorTheme()
 	session.State.ContextMenu = func(m *ui.Menu) { h.sourceSpellingMenu(m, key, session) }
 	h.applySpellingDiagnostics(key, session)
+}
+
+// jumpActiveDocument moves the focused pane to a source offset or line.
+// WYSIWYG selects the source point in the rich document; source mode moves
+// its editor caret and centers the target line.
+func (h *windowHost) jumpActiveDocument(key string, sourceOffset, paragraphIdx, line1Based int) {
+	md := h.ctrl.Document(key)
+	if md == nil || md.Doc == nil {
+		return
+	}
+	source := md.Doc.Source()
+	lineJump := sourceOffset < 0
+	if sourceOffset < 0 && line1Based > 0 {
+		sourceOffset = lineOffset(source, line1Based)
+	}
+	if paragraphIdx < 0 && sourceOffset >= 0 {
+		paragraphIdx = paragraphAtSource(md.Doc, sourceOffset)
+	}
+	win := h.ctrl.App().Window(h.id)
+	if win == nil {
+		win = h.ctrl.App().ActiveWindow()
+	}
+	var leaf *shell.SplitNode
+	if win != nil && win.ActiveTab() != nil {
+		leaf = win.ActiveTab().FocusedLeaf()
+	}
+	if leaf != nil && leaf.DocKey == key && leaf.Mode == shell.PaneSource {
+		session, err := h.ctrl.EnsureSource(key)
+		if err == nil {
+			line0, col := sourceLineColumn(source, sourceOffset)
+			if line1Based > 0 {
+				line0 = line1Based - 1
+			}
+			session.State.GoTo(editor.Pos{Line: max(0, line0), Col: max(0, col)})
+			if ed, ok := h.editors[leaf.PaneID]; ok {
+				ed.Focus()
+			}
+			h.invalidateEditor()
+			h.bump(h.metaRev)
+			return
+		}
+	}
+	if sourceOffset < 0 {
+		return
+	}
+	point := richtext.SourcePoint{Offset: sourceOffset}
+	md.Doc.SetSourceSelection(richtext.SourceSelection{Anchor: point, Caret: point})
+	if paragraphIdx >= 0 {
+		align := richtext.ScrollCenter
+		if lineJump {
+			align = richtext.ScrollNearest
+		}
+		md.Doc.ScrollToParagraph(paragraphIdx, align)
+	}
+	h.focusActiveEditor()
+	h.bump(h.metaRev)
+}
+
+func sourceLineColumn(source string, offset int) (line, col int) {
+	offset = max(0, min(offset, len(source)))
+	line = strings.Count(source[:offset], "\n")
+	start := strings.LastIndexByte(source[:offset], '\n') + 1
+	return line, offset - start
 }
 
 func (h *windowHost) refreshSourceSessions() {

@@ -96,14 +96,14 @@ func TestExportCommandsDispatchWithoutWindow(t *testing.T) {
 
 	pdfOut := make(chan string, 1)
 	app.exports.save = func(i18n.Key, string, string) (string, error) { return filepath.Join(t.TempDir(), "out.pdf"), nil }
-	app.exports.pdf = func(html string, headings []export.Heading, paper settings.PDFPaperSize, outPath string) error {
-		pdfOut <- html + "|" + papString(paper) + "|" + outPath
+	app.exports.pdf = func(html string, headings []export.Heading, paper settings.PDFPaperSize, margin float64, outPath string) error {
+		pdfOut <- fmt.Sprintf("%s|%s|%.2f|%s", html, papString(paper), margin, outPath)
 		return nil
 	}
 	app.command(keymap.CmdExportPDF)
 	select {
 	case got := <-pdfOut:
-		if !strings.Contains(got, "|A4|") || !strings.HasSuffix(got, ".pdf") {
+		if !strings.Contains(got, "|A4|0.40|") || !strings.HasSuffix(got, ".pdf") {
 			t.Fatalf("PDF export got %q", got)
 		}
 	case <-time.After(2 * time.Second):

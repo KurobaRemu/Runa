@@ -801,15 +801,8 @@ func TestSourceFindIgnoresWYSIWYGRegex(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		tester.Frame()
 	}
-	if host.findOpen.Peek() {
-		t.Fatal("mode switch left the stale WYSIWYG find bar open")
-	}
-	app.command(keymap.CmdFind)
-	for i := 0; i < 3; i++ {
-		tester.Frame()
-	}
 	if !host.findOpen.Peek() || !host.findBar.source || host.findBar.regex.Peek() {
-		t.Fatalf("source find open=%v source=%v regex=%v", host.findOpen.Peek(), host.findBar.source,
+		t.Fatalf("mode switch did not migrate find: open=%v source=%v regex=%v", host.findOpen.Peek(), host.findBar.source,
 			host.findBar.regex.Peek())
 	}
 	if host.findBar.err != "" {

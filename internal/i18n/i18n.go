@@ -103,6 +103,7 @@ const (
 	PaletteCommands                Key = "palette.commands"
 	PaletteHeadings                Key = "palette.headings"
 	PaletteResultsCount            Key = "palette.results_count"
+	PaletteResultSingular          Key = "palette.result_singular"
 	PaletteLoading                 Key = "palette.loading"
 	PaletteCancelHint              Key = "palette.cancel_hint"
 	PaletteTagFile                 Key = "palette.tag_file"
@@ -360,7 +361,8 @@ var entries = []entry{
 	{PaletteRecentFiles, "Recent Files", "最近文件"},
 	{PaletteCommands, "Commands", "命令"},
 	{PaletteHeadings, "Headings", "标题"},
-	{PaletteResultsCount, "%d results", "%d 个结果"},
+	{PaletteResultsCount, "%d results", "%d 条结果"},
+	{PaletteResultSingular, "1 result", "1 条结果"},
 	{PaletteLoading, "Searching…", "正在搜索…"},
 	{PaletteCancelHint, "Esc to cancel", "Esc 取消"},
 	{PaletteTagFile, "File", "文件"},

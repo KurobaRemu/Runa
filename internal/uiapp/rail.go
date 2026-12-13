@@ -121,6 +121,7 @@ func (h *windowHost) railCard(win *shell.WindowState, headings []richtext.Headin
 	if crumb == "" { return }
 	ui.Row().Style(style.Position(style.Absolute), style.Left(h.metrics.OutlineRailHover+6),
 		style.Top(h.railY.Get()), style.MinHeight(30), style.Padding(7, 10, 7, 10),
+		style.Width(style.Fit), style.MaxWidth(260), style.Overflow(style.Clip),
 		style.Radius(h.metrics.RadiusInner), style.Align(style.Center),
 		style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
 		style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
@@ -133,9 +134,5 @@ func (h *windowHost) railCard(win *shell.WindowState, headings []richtext.Headin
 func (h *windowHost) jumpRail(win *shell.WindowState, heading richtext.HeadingItem) {
 	md := h.activeDoc(win)
 	if md == nil || md.Doc == nil { return }
-	md.Doc.ScrollToParagraph(heading.Paragraph, richtext.ScrollNearest)
-	point := richtext.SourcePoint{Offset: heading.SourceStart}
-	md.Doc.SetSourceSelection(richtext.SourceSelection{Anchor: point, Caret: point})
-	h.focusActiveEditor()
-	h.bump(h.metaRev)
+	h.jumpActiveDocument(md.CanonicalKey(), heading.SourceStart, heading.Paragraph, 0)
 }

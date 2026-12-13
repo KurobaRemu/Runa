@@ -782,7 +782,7 @@ func (h *windowHost) spellingActions(word string, guesses []string, replace func
 func (h *windowHost) spellingOptions(key string, md *shell.ManagedDoc) richtext.SpellingOptions {
 	pal := h.pal.Peek()
 	options := h.spelling.Options(key)
-	options.ErrorColor = pal.GitModified
+	options.ErrorColor = pal.SpellError
 	options.GrammarColor = pal.Accent
 	options.Menu = func(m *ui.Menu, mark richtext.SpellingMark) {
 		h.richSpellingMenu(m, key, md, mark)

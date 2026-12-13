@@ -230,7 +230,7 @@ func TestSpellingWYSIWYGMarksMenuReplaceAndUndo(t *testing.T) {
 	md := setSpellFixture(t, host, key, "Hello wrold\n")
 	waitSpell(t, tester, "wysiwyg marks", func() bool { return len(app.spelling.Marks(key)) == 1 })
 
-	target := app.pal.Peek().GitModified
+	target := app.pal.Peek().SpellError
 	underlined := countColor(tester.Image(), target, 24)
 	if underlined == 0 {
 		t.Fatal("wavy underline did not paint after the async check")

@@ -89,6 +89,7 @@ type windowHost struct {
 	findBar            findBarState
 	paletteOpen        *ui.Signal[bool]
 	findOpen           *ui.Signal[bool]
+	lastActiveTabID    string
 	finders            map[string]finderSlot
 	debugMu            sync.Mutex
 }
@@ -148,6 +149,7 @@ func (h *windowHost) bump(sig *ui.Signal[int]) {
 	run := func() {
 		if sig == h.layoutRev {
 			h.reconcileFind()
+			h.syncActiveTab()
 		}
 		sig.Set(sig.Peek() + 1)
 	}
@@ -186,8 +188,10 @@ func (a *App) newHost(id string) *windowHost {
 		return host
 	}
 	width := a.metrics.SidebarDefaultW
-	if win := a.ctrl.App().Window(id); win != nil && win.Sidebar.Width > 0 {
-		width = win.Sidebar.Width
+	lastActive := ""
+	if win := a.ctrl.App().Window(id); win != nil {
+		lastActive = win.ActiveTabID
+		if win.Sidebar.Width > 0 { width = win.Sidebar.Width }
 	}
 	width = max(a.metrics.SidebarMinW, min(a.metrics.SidebarMaxW, width))
 	host := &windowHost{App: a, id: id, layoutRev: ui.NewSignal(0), metaRev: ui.NewSignal(0),
@@ -197,6 +201,7 @@ func (a *App) newHost(id string) *windowHost {
 		statsOpen:     ui.NewSignal(false), railHover: ui.NewSignal(-1), railY: ui.NewSignal(float32(0)),
 		treeRenameRel: ui.NewSignal(""), treeRename: ui.NewSignal(""),
 		dropInsertIdx: ui.NewSignal(-1), draggingTab: ui.NewSignal(""),
+		lastActiveTabID: lastActive,
 		palette: newPaletteState(), findBar: newFindBarState(), finders: map[string]finderSlot{}}
 	host.paletteOpen, host.findOpen = host.palette.open, host.findBar.open
 	host.publishPalette()
@@ -221,6 +226,7 @@ func (a *App) openHost(id string) *windowHost {
 	win.OnClose(func(*mygo.CloseEvent) { _ = a.ctrl.Flush() })
 	win.OnClosed(func() { a.windowClosed(id) })
 	win.OnFocus(func() {
+		a.closeTransientStats()
 		a.mu.Lock()
 		a.prefsFocused = false
 		a.mu.Unlock()
@@ -322,6 +328,21 @@ func (a *App) activeHost() *windowHost {
 		return host
 	}
 	return nil
+}
+
+func (a *App) closeTransientStats() {
+	for _, host := range a.hostsList() {
+		if host.statsOpen.Peek() {
+			host.statsOpen.Set(false)
+		}
+	}
+}
+
+func (h *windowHost) syncActiveTab() {
+	win := h.ctrl.App().Window(h.id)
+	if win == nil || win.ActiveTabID == h.lastActiveTabID { return }
+	h.lastActiveTabID = win.ActiveTabID
+	if h.statsOpen.Peek() { h.statsOpen.Set(false) }
 }
 
 func (a *App) window() *mygo.Window { a.mu.Lock(); defer a.mu.Unlock(); return a.win }
@@ -560,7 +581,10 @@ func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, index 
 			return 1
 		}))
 	if !active {
-		btn.OnClick(func() { h.ctrl.ActivateTabIn(h.id, tab.ID) })
+		btn.OnClick(func() {
+			h.statsOpen.Set(false)
+			h.ctrl.ActivateTabIn(h.id, tab.ID)
+		})
 	}
 	if active {
 		btn.Style(style.Background(func() style.Color { return h.pal.Get().ActiveTabBg }), style.BorderWidth(1),
@@ -956,6 +980,7 @@ func (a *App) Focus() {
 }
 
 func (a *App) Close() {
+	a.commitPrefsEdits()
 	a.mu.Lock()
 	prefs := a.prefsWin
 	a.prefsWin, a.prefsCtx, a.prefsFocused = nil, nil, false
@@ -1105,6 +1130,7 @@ func (a *App) dispatchCommand(id keymap.CommandID) {
 	case keymap.CmdExportPDF:
 		a.exportPDF()
 	case keymap.CmdClosePaneOrTab:
+		if host := a.activeHost(); host != nil { host.statsOpen.Set(false) }
 		a.ctrl.ClosePaneOrTab()
 		a.syncWindows()
 	case keymap.CmdCloseWindow:
