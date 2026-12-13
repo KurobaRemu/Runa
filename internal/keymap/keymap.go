@@ -230,6 +230,7 @@ func defaultBindings() []Binding {
 		{CmdToggleTypewriter, K(ModCmd|ModAlt, "T"), ScopeEditor, ""},
 		{CmdToggleFocusMode, K(ModCmd|ModShift, "M"), ScopeEditor, ""},
 		{CmdPreferences, K(ModCmd, ","), ScopeGlobal, ""},
+		{CmdZoomIn, K(ModCmd, "="), ScopeGlobal, ""},
 		{CmdZoomIn, K(ModCmd, "+"), ScopeGlobal, ""},
 		{CmdZoomOut, K(ModCmd, "-"), ScopeGlobal, ""},
 		{CmdZoomReset, K(ModCmd, "0"), ScopeGlobal, ""},
@@ -256,14 +257,15 @@ type MenuDescriptor struct {
 func (k *Keymap) Menu() []MenuDescriptor {
 	sep := MenuItem{Separator: true}
 	return []MenuDescriptor{
+		{ID: "menu.app", Title: "Runa", TitleZH: "Runa", Items: []MenuItem{
+			{Command: CmdPreferences},
+		}},
 		{ID: "menu.file", Title: "File", TitleZH: "文件", Items: []MenuItem{
 			{Command: CmdNewTab}, {Command: CmdNewWindow}, {Command: CmdOpenFile}, {Command: CmdOpenFolder},
 			sep,
 			{Command: CmdSave}, {Command: CmdSaveAs},
 			sep,
 			{Command: CmdClosePaneOrTab}, {Command: CmdCloseWindow}, {Command: CmdReopenClosedTab},
-			sep,
-			{Command: CmdMoveTabToNewWindow}, {Command: CmdMergeAllWindows},
 		}},
 		{ID: "menu.edit", Title: "Edit", TitleZH: "编辑", Items: []MenuItem{
 			{Command: CmdFind}, {Command: CmdFindReplace},
@@ -286,12 +288,7 @@ func (k *Keymap) Menu() []MenuDescriptor {
 			{Command: CmdZoomIn}, {Command: CmdZoomOut}, {Command: CmdZoomReset},
 		}},
 		{ID: "menu.window", Title: "Window", TitleZH: "窗口", Items: []MenuItem{
-			{Command: CmdNewWindow}, {Command: CmdMoveTabToNewWindow}, {Command: CmdMergeAllWindows},
-			sep,
-			{Command: CmdCloseWindow},
-		}},
-		{ID: "menu.help", Title: "Help", TitleZH: "帮助", Items: []MenuItem{
-			{Command: CmdPreferences},
+			{Command: CmdMoveTabToNewWindow}, {Command: CmdMergeAllWindows},
 		}},
 	}
 }

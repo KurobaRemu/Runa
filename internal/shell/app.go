@@ -490,6 +490,37 @@ func (a *AppState) SplitSameDocDualMode(winID, tabID, paneID string) (string, er
 	return newPaneID, nil
 }
 
+// TogglePaneMode flips one pane between WYSIWYG and Source in place, without
+// splitting or closing anything. The pane keeps the keyboard focus.
+func (a *AppState) TogglePaneMode(winID, tabID, paneID string) (PaneMode, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	win := a.windowLocked(winID)
+	if win == nil {
+		return PaneWYSIWYG, fmt.Errorf("%w: %s", ErrWindowNotFound, winID)
+	}
+	tab := a.tabLocked(win, tabID)
+	if tab == nil {
+		return PaneWYSIWYG, fmt.Errorf("%w: %s", ErrTabNotFound, tabID)
+	}
+	leaf := tab.Leaf(paneID)
+	if leaf == nil {
+		return PaneWYSIWYG, fmt.Errorf("%w: %s", ErrPaneNotFound, paneID)
+	}
+	if err := a.ensureHydratedLocked(tab); err != nil {
+		return leaf.Mode, err
+	}
+	if leaf.Mode == PaneSource {
+		leaf.Mode = PaneWYSIWYG
+	} else {
+		leaf.Mode = PaneSource
+	}
+	tab.FocusedPaneID = paneID
+	a.activeWindowID = win.ID
+	win.ActiveTabID = tab.ID
+	return leaf.Mode, nil
+}
+
 // ClosePane collapses a pane into its sibling and focuses the sibling. The
 // last pane closes its tab, and the last tab closes its window.
 func (a *AppState) ClosePane(winID, tabID, paneID string) error {

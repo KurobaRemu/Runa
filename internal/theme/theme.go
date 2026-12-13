@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
@@ -455,6 +456,7 @@ func (t Theme) ToRichtextTheme(typography Typography) *richtext.Theme {
 		Highlight:              highlight,
 		CurrentHighlight:       current,
 		Mark:                   p.Mark,
+		CodeColors:             t.ToEditorTheme(),
 		CodeFont:               codeFont,
 		CodeSize:               0.90,
 		Code:                   p.Text,
@@ -496,6 +498,74 @@ func (t Theme) ToRichtextTheme(typography Typography) *richtext.Theme {
 		}
 	}
 	th.Headings[5].Color = p.TextMuted
+	return th
+}
+
+// ToEditorTheme maps Runa's palette onto the source editor's theme. It starts
+// from MyGo's default theme for the window appearance and overrides the
+// surface, text, line numbers, current line, selection, caret and the muted
+// Flexoki/Paper syntax palette from demo/runa-design-demo.html.
+func (t Theme) ToEditorTheme() *editor.Theme {
+	p := t.Palette
+	th := editor.DefaultTheme(t.ToUITheme())
+	th.Background = p.Canvas
+	th.Text = p.Text
+	th.LineNumber = p.TextMuted.Alpha(0.80)
+	th.ActiveLineNumber = p.TextSecondary
+	th.ActiveLine = p.StateSelected
+	th.Selection = p.Selection
+	th.InactiveSelection = p.Selection.Alpha(0.55)
+	th.Cursor = p.Accent
+	th.MatchingBracket = p.Accent.Alpha(0.55)
+	th.Match = p.Mark
+	th.CurrentMatch = p.Accent.Alpha(0.28)
+	th.Occurrence = p.StateSelected
+	th.IndentGuide = p.Border.Alpha(0.55)
+	th.ActiveIndentGuide = p.TextMuted.Alpha(0.60)
+	th.WrapGuide = p.Border.Alpha(0.60)
+	th.Whitespace = p.TextMuted.Alpha(0.45)
+
+	keyword, function, str, typ, number, comment := style.Hex("#8D4A6E"), style.Hex("#2D5DA1"),
+		style.Hex("#487353"), style.Hex("#996528"), style.Hex("#996528"), style.Hex("#8C8980")
+	if t.Dark {
+		keyword, function, str = style.Hex("#D49BB8"), style.Hex("#7EAEEB"), style.Hex("#8CC299")
+		typ, number, comment = style.Hex("#D8A96A"), style.Hex("#D8A96A"), style.Hex("#76746D")
+	}
+	tokens := []struct {
+		kind  editor.TokenKind
+		color style.Color
+	}{
+		{editor.TokenText, p.Text},
+		{editor.TokenKeyword, keyword},
+		{editor.TokenOperator, keyword},
+		{editor.TokenMeta, keyword},
+		{editor.TokenTag, keyword},
+		{editor.TokenHeading, keyword},
+		{editor.TokenType, typ},
+		{editor.TokenAttribute, typ},
+		{editor.TokenFunction, function},
+		{editor.TokenLink, function},
+		{editor.TokenCode, function},
+		{editor.TokenVariable, p.TextSecondary},
+		{editor.TokenProperty, p.TextSecondary},
+		{editor.TokenConstant, number},
+		{editor.TokenNumber, number},
+		{editor.TokenString, str},
+		{editor.TokenEscape, str},
+		{editor.TokenRegexp, str},
+		{editor.TokenInserted, str},
+		{editor.TokenDeleted, keyword},
+		{editor.TokenComment, comment},
+		{editor.TokenPunctuation, p.TextMuted},
+		{editor.TokenInvalid, th.Error},
+	}
+	for _, token := range tokens {
+		th.Tokens[token.kind].Color = token.color
+	}
+	th.Tokens[editor.TokenComment].Italic = true
+	th.Tokens[editor.TokenHeading].Bold = true
+	th.Tokens[editor.TokenStrong].Bold = true
+	th.Tokens[editor.TokenEmphasis].Italic = true
 	return th
 }
 

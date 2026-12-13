@@ -10,6 +10,7 @@ import (
 
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/shell"
+	"github.com/KurobaRemu/Runa/internal/workspace"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
@@ -244,7 +245,9 @@ func TestSavedRecoveredDraftDoesNotResurrect(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := second.Document(second.ActiveKey())
-	if reopened == nil { t.Fatal("reopened document missing") }
+	if reopened == nil {
+		t.Fatal("reopened document missing")
+	}
 	if got := reopened.Doc.Source(); got != "fresh disk after save\n" {
 		t.Fatalf("reopened source = %q, want the saved disk content", got)
 	}
@@ -547,5 +550,96 @@ func TestSessionPersistsAfterOpenWithoutEdit(t *testing.T) {
 	}
 	if got := c2.ActiveKey(); got != cjkKey {
 		t.Fatalf("restored active key = %q, want %q", got, cjkKey)
+	}
+}
+
+func TestRenameSavedFileOnDisk(t *testing.T) {
+	controller := testController(t)
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "note.md")
+	const body = "# Note\n\nsaved body\n"
+	if err := os.WriteFile(oldPath, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.OpenFolder(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.OpenPath(oldPath); err != nil {
+		t.Fatal(err)
+	}
+	tree := controller.Tree()
+	if tree == nil || tree.Node("note.md") == nil {
+		t.Fatal("file tree did not load the original filename")
+	}
+	oldKey, err := shell.CanonicalPath(oldPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := controller.Document(oldKey)
+	if doc == nil {
+		t.Fatal("opened document missing")
+	}
+
+	if err := controller.RenameSavedFile(oldKey, "renamed"); err != nil {
+		t.Fatalf("RenameSavedFile: %v", err)
+	}
+	newPath := filepath.Join(dir, "renamed.md")
+	newKey, err := shell.CanonicalPath(newPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(oldPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("old path still exists: %v", err)
+	}
+	data, err := os.ReadFile(newPath)
+	if err != nil {
+		t.Fatalf("renamed file: %v", err)
+	}
+	if string(data) != body {
+		t.Fatalf("renamed content = %q, want %q", data, body)
+	}
+	if controller.Document(oldKey) != nil {
+		t.Fatal("old document key still maps a document")
+	}
+	migrated := controller.Document(newKey)
+	if migrated == nil || migrated != doc {
+		t.Fatal("document was not migrated to the renamed key")
+	}
+	if migrated.Path != newKey {
+		t.Fatalf("migrated path = %q, want %q", migrated.Path, newKey)
+	}
+	if tree := controller.Tree(); tree == nil || tree.Node("renamed.md") == nil || tree.Node("note.md") != nil {
+		t.Fatalf("file tree did not refresh to renamed.md: %+v", tree)
+	}
+	if got := migrated.Doc.Source(); got != body {
+		t.Fatalf("migrated source = %q, want %q", got, body)
+	}
+	tab := controller.App().ActiveWindow().ActiveTab()
+	if tab == nil || tab.FocusedLeaf() == nil || tab.FocusedLeaf().DocKey != newKey {
+		t.Fatal("tab was not migrated to the renamed key")
+	}
+}
+
+func TestGitStatusParsing(t *testing.T) {
+	const output = " M modified.md\n" +
+		"A  added.md\n" +
+		"?? untracked.md\n" +
+		"R  old.md -> renamed.md\n" +
+		" M 文档/笔记.md\n"
+	got := parseGitStatus(output)
+	want := map[string]workspace.GitStatus{
+		"modified.md":  workspace.GitModified,
+		"added.md":     workspace.GitAdded,
+		"untracked.md": workspace.GitUntracked,
+		"renamed.md":   workspace.GitModified,
+		"文档/笔记.md":     workspace.GitModified,
+	}
+	for file, status := range want {
+		if got[file] != status {
+			t.Errorf("status[%q] = %v, want %v", file, got[file], status)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("parsed %d entries, want %d: %v", len(got), len(want), got)
 	}
 }

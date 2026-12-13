@@ -7,6 +7,7 @@ import (
 	"github.com/KurobaRemu/Runa/internal/shell"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/richtext"
 )
 const paneHeaderHeight float32 = 26
@@ -17,6 +18,7 @@ func (h *windowHost) workspace(win *shell.WindowState, tab *shell.TabState) {
 func (h *windowHost) split(win *shell.WindowState, tab *shell.TabState, node *shell.SplitNode) {
 	if node.IsBranch() {
 		ratio := ui.NewSignal(node.Ratio * 100)
+		h.persistSplitRatio(node, ratio)
 		first := func() { h.split(win, tab, node.First) }; second := func() { h.split(win, tab, node.Second) }
 		if node.Axis == shell.SplitVertical {
 			ui.SplitVerticalPercent(ratio, first, second).Style(style.Width(style.Fill), style.Height(style.Fill))
@@ -32,19 +34,35 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(h.canvasColor())).Children(func() {
 		if len(tab.Root.PaneIDs()) > 1 { h.paneHeader(win, tab, leaf) }
 		if leaf.Mode == shell.PaneSource {
-			if session := md.SourceSession(); session != nil {
-				_ = h.ctrl.BindSource(leaf.DocKey, func() { h.bump(h.metaRev) })
-				ui.Row().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
-					session.View().Style(style.Width(style.Fill), style.Height(style.Fill))
-				})
-			}
+			session := md.SourceSession(); if session == nil { return }
+			_ = h.ctrl.BindSource(leaf.DocKey, func() { h.bump(h.metaRev) })
+			h.configureSourceSession(session)
+			var view ui.Element
+			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
+				style.Background(h.canvasColor()), style.Padding(10, 20, 10, 20)).OnPointer(func(ev ui.PointerEvent) {
+				if ev.Kind == ui.PointerPress { h.focusLeaf(win, tab, leaf); view.Focus() }
+			}).Children(func() {
+				view = session.View().Style(style.Width(style.Fill), style.Height(style.Fill))
+				h.editors[leaf.PaneID] = view
+				ui.Effect(func() { if view.Focused() { h.focusLeaf(win, tab, leaf) } })
+				if !h.renaming.Peek() {
+					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID { view.AutoFocus() }
+				}
+			})
 			return
 		}
 		lang, typ := h.ctrl.Language(), h.ctrl.Typography()
-		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0), style.Align(style.Center)).Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(typ.MaxContentWidth), style.Height(style.Fill),
-				style.Padding(34, 56, 26, 56)).Children(func() {
-				ed := ui.Untrack(func() ui.Element {
+		padX := float32(56); if len(tab.Root.PaneIDs()) > 1 { padX = 24 }
+		var ed ui.Element
+		canvas := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
+			style.Align(style.Center), style.Background(h.canvasColor()))
+		canvas.OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind != ui.PointerPress { return }
+			h.focusLeaf(win, tab, leaf); ed.Focus()
+		}).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(typ.MaxContentWidth+2*padX), style.Height(style.Fill),
+				style.Padding(34, padX, 26, padX)).Children(func() {
+				ed = ui.Untrack(func() ui.Element {
 					return richtext.EditorBase(md.Doc, richtext.EditorOptions{
 						Label: i18n.T(lang, i18n.SettingsTypography), Placeholder: i18n.T(lang, i18n.EmptyPlaceholder),
 						Font: ui.Font{Size: typ.FontSize, Lang: string(lang)}, Theme: h.rt,
@@ -52,23 +70,38 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 						NoScrollbar: true, Spans: h.spans,
 						OnChange: func() { h.ctrl.RichChanged(leaf.DocKey) },
 						OnLink: func(raw string) { _ = h.ctrl.OpenRelativeLink(raw, md.BaseDir) },
+						OnViewport: func(v richtext.Viewport) {
+							scrolled := v.Scroll > 0.5
+							if h.scrolled.Peek() == scrolled { return }
+							h.ctx.Post(func() { if h.scrolled.Peek() != scrolled { h.scrolled.Set(scrolled) } })
+						},
 					})
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
-				if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID { ed.AutoFocus() }
+				h.editors[leaf.PaneID] = ed
+				ui.Effect(func() { if ed.Focused() { h.focusLeaf(win, tab, leaf) } })
+				if !h.renaming.Peek() {
+					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID { ed.AutoFocus() }
+				}
 			})
 		})
 	})
 }
 func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {
-	mode := i18n.ToolbarSplitView; if leaf.Mode == shell.PaneSource { mode = i18n.ToolbarSourceMode }
-	text := fmt.Sprintf("%s · %s", h.ctrl.Title(tab), i18n.T(h.ctrl.Language(), mode)); focused := tab.FocusedPaneID == leaf.PaneID
-	bg := func() style.Color { if focused { return h.pal.Get().Surface }; return h.pal.Get().Canvas }
-	fg := func() style.Color { if focused { return h.pal.Get().TextSecondary }; return h.pal.Get().TextMuted }
-	ui.Row().Style(style.Width(style.Fill), style.Height(paneHeaderHeight), style.Shrink(0), style.Align(style.Center),
-		style.Padding(0, 10, 0, 10), style.Background(bg), style.BorderWidth(0, 0, 1, 0),
-		style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle })).OnPointer(func(ev ui.PointerEvent) {
-		if ev.Kind == ui.PointerPress { _ = h.ctrl.App().FocusPane(win.ID, tab.ID, leaf.PaneID); h.ctrl.Touch() }
-	}).Children(func() { ui.Text(text).Style(style.FontSize(11), style.TextColor(fg), style.SingleLine(true)) })
+	ui.Dynamic(func() {
+		_ = h.metaRev.Get()
+		mode := i18n.ToolbarPreview; if leaf.Mode == shell.PaneSource { mode = i18n.ToolbarSourceMode }
+		text := fmt.Sprintf("%s · %s", h.ctrl.Title(tab), i18n.T(h.ctrl.Language(), mode)); focused := tab.FocusedPaneID == leaf.PaneID
+		bg := func() style.Color { if focused { return h.pal.Get().Surface }; return h.pal.Get().Canvas }
+		fg := func() style.Color { if focused { return h.pal.Get().TextSecondary }; return h.pal.Get().TextMuted }
+		ui.Row().Style(style.Width(style.Fill), style.Height(paneHeaderHeight), style.Shrink(0), style.Align(style.Center),
+			style.Padding(0, 10, 0, 10), style.Background(bg), style.BorderWidth(0, 0, 1, 0),
+			style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle })).KeepFocus().OnPointer(func(ev ui.PointerEvent) {
+			if ev.Kind == ui.PointerPress {
+				h.focusLeaf(win, tab, leaf)
+				if ed, ok := h.editors[leaf.PaneID]; ok { ed.Focus() }
+			}
+		}).Children(func() { ui.Text(text).Style(style.FontSize(11), style.TextColor(fg), style.SingleLine(true)) })
+	})
 }
 func (h *windowHost) spans(_ int, ps richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
 	if ps.Heading != 0 || ps.CodeBlock || ps.Table { return spans }
@@ -77,7 +110,7 @@ func (h *windowHost) spans(_ int, ps richtext.ParagraphStyle, spans []ui.Span) [
 	return spans
 }
 func (h *windowHost) wordBadge(source string) {
-	words, minutes := wordStats(source); text := fmt.Sprintf(i18n.T(h.ctrl.Language(), i18n.StatusWordCount), words, minutes)
+	text := wordBadgeText(h.ctrl.Language(), source)
 	ui.Row().Style(style.Position(style.Absolute), style.Right(16), style.Bottom(10), style.Height(26),
 		style.Padding(0, 10, 0, 10), style.Radius(999), style.Align(style.Center),
 		style.Background(func() style.Color { return h.pal.Get().WordBadgeBg }), style.BorderWidth(1),
@@ -85,6 +118,11 @@ func (h *windowHost) wordBadge(source string) {
 		ui.Text(text).Style(style.FontSize(11.5), style.FontFeatures("tnum"),
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }), style.NoWrap(true))
 	})
+}
+func wordBadgeText(lang i18n.Lang, source string) string {
+	words, minutes := wordStats(source)
+	if words == 0 { return i18n.T(lang, i18n.StatusWordCountZero) }
+	return fmt.Sprintf(i18n.T(lang, i18n.StatusWordCount), words, minutes)
 }
 func wordStats(source string) (int, int) {
 	words, inWord := 0, false
@@ -101,11 +139,15 @@ func wordStats(source string) (int, int) {
 }
 func (h *windowHost) toast() {
 	key := h.ctrl.Notice(); if key == "" { return }
-	ui.Row().Style(style.Position(style.Absolute), style.Top(h.metrics.TitleBarHeight+8), style.Left(0), style.Right(0),
+	top := func() float32 {
+		bar := h.ctx.TitleBar().Get(); return max(bar.Height, h.metrics.TitleBarHeight) + 8
+	}
+	ui.Row().Style(style.Position(style.Absolute), style.Top(top), style.Left(0), style.Right(0),
 		style.Justify(style.Center)).PassThrough(true).Children(func() {
 		ui.Row().Style(style.Padding(1), style.Radius(h.metrics.RadiusModal), style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight })).Children(func() {
 			ui.Row().Style(style.Padding(6, 12, 6, 12), style.Radius(h.metrics.RadiusModal-1), style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
-				style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }), style.Align(style.Center)).Children(func() {
+				style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }), style.Align(style.Center),
+				style.Gap(6)).Children(func() {
 				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(func() style.Color { return h.pal.Get().Accent }), style.Shrink(0))
 				ui.Text(i18n.T(h.ctrl.Language(), key)).Style(style.FontSize(12), style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }), style.NoWrap(true))
 			})
@@ -113,3 +155,43 @@ func (h *windowHost) toast() {
 	})
 }
 func headingTitle(h richtext.HeadingItem) string { return strings.TrimSpace(h.Text) }
+
+func (h *windowHost) focusLeaf(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {
+	if win == nil || tab == nil || leaf == nil || tab.FocusedPaneID == leaf.PaneID { return }
+	if h.ctrl.App().FocusPane(win.ID, tab.ID, leaf.PaneID) == nil { h.bump(h.metaRev) }
+}
+
+func (h *windowHost) configureSourceSession(session *richtext.SourceModeSession) {
+	if session == nil || !session.Active() { return }
+	typ := h.ctrl.Typography()
+	session.State.Whitespace = editor.WhitespaceNone
+	session.State.Font = editor.Font{Family: typ.CodeFont, Size: max(typ.FontSize*0.88, 12)}
+	session.State.LineHeight = typ.LineHeight
+	session.State.Theme = h.theme.ToEditorTheme()
+}
+
+func (h *windowHost) refreshSourceSessions() {
+	for _, win := range h.ctrl.Snapshot() {
+		for _, tab := range win.Tabs {
+			for _, id := range tab.Root.PaneIDs() {
+				leaf := tab.Leaf(id)
+				if leaf == nil || leaf.Mode != shell.PaneSource { continue }
+				md := h.ctrl.Document(leaf.DocKey); if md == nil { continue }
+				if session := md.SourceSession(); session != nil && session.Active() { h.configureSourceSession(session) }
+			}
+		}
+	}
+}
+
+func (a *App) refreshSourceSessions() {
+	for _, host := range a.hostsList() { host.refreshSourceSessions() }
+}
+
+func (h *windowHost) persistSplitRatio(node *shell.SplitNode, ratio *ui.Signal[float32]) {
+	if node == nil || ratio == nil { return }
+	ui.Effect(func() {
+		next := max(float32(0.15), min(float32(0.85), ratio.Get()/100))
+		if next == node.Ratio { return }
+		node.Ratio = next; h.ctrl.Persist()
+	})
+}

@@ -5,6 +5,7 @@
 package shell
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -58,6 +59,46 @@ func (m PaneMode) String() string {
 	default:
 		return "wysiwyg"
 	}
+}
+
+// MarshalJSON writes the stable name, "wysiwyg" or "source".
+func (m PaneMode) MarshalJSON() ([]byte, error) {
+	return json.Marshal(m.String())
+}
+
+// UnmarshalJSON accepts the stable names and the legacy integer values, so
+// sessions written before PaneMode had a name still restore.
+func (m *PaneMode) UnmarshalJSON(data []byte) error {
+	text := strings.TrimSpace(string(data))
+	if text == "null" {
+		*m = PaneWYSIWYG
+		return nil
+	}
+	if strings.HasPrefix(text, `"`) {
+		var name string
+		if err := json.Unmarshal(data, &name); err != nil {
+			return fmt.Errorf("shell: pane mode: %w", err)
+		}
+		switch name {
+		case "wysiwyg":
+			*m = PaneWYSIWYG
+		case "source":
+			*m = PaneSource
+		default:
+			return fmt.Errorf("shell: unknown pane mode %q", name)
+		}
+		return nil
+	}
+	var value int
+	if err := json.Unmarshal(data, &value); err != nil {
+		return fmt.Errorf("shell: pane mode: %w", err)
+	}
+	if value == int(PaneSource) {
+		*m = PaneSource
+		return nil
+	}
+	*m = PaneWYSIWYG
+	return nil
 }
 
 // SplitAxis is the direction a branch lays its two children out.

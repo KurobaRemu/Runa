@@ -85,6 +85,9 @@ const (
 	SidebarShowIgnored      Key = "sidebar.show_ignored"
 	SidebarHideIgnored      Key = "sidebar.hide_ignored"
 	SidebarEmptyFolder      Key = "sidebar.empty_folder"
+	SidebarNoFolder         Key = "sidebar.no_folder"
+	SidebarNoHeadings       Key = "sidebar.no_headings"
+	SidebarNoHeadingsHint   Key = "sidebar.no_headings_hint"
 )
 
 // Palette.
@@ -168,6 +171,8 @@ const (
 	StatusEncoding          Key = "status.encoding"
 	StatusRecoveredDraft    Key = "status.recovered_draft"
 	StatusWriteFailed       Key = "status.write_failed"
+	StatusRenameFailed      Key = "status.rename_failed"
+	StatusWordCountZero     Key = "status.word_count_zero"
 )
 
 // Empty state.
@@ -184,6 +189,7 @@ const (
 const (
 	ToolbarSourceMode        Key = "toolbar.source_mode"
 	ToolbarSplitView         Key = "toolbar.split_view"
+	ToolbarPreview           Key = "toolbar.preview"
 	ToolbarToggleSidebar     Key = "toolbar.toggle_sidebar"
 	DialogCancel             Key = "dialog.cancel"
 	DialogOK                 Key = "dialog.ok"
@@ -264,6 +270,9 @@ var entries = []entry{
 	{SidebarShowIgnored, "Show Ignored", "显示已忽略"},
 	{SidebarHideIgnored, "Hide Ignored", "隐藏已忽略"},
 	{SidebarEmptyFolder, "This folder is empty", "此文件夹为空"},
+	{SidebarNoFolder, "No Folder Open", "未打开文件夹"},
+	{SidebarNoHeadings, "No Headings", "无标题"},
+	{SidebarNoHeadingsHint, "Add # headings to navigate this document.", "添加 # 标题即可在此导航。"},
 
 	{PaletteQuickOpenPlaceholder, "Search files by name", "按名称搜索文件"},
 	{PaletteCommandPlaceholder, "Type a command", "输入命令"},
@@ -338,6 +347,8 @@ var entries = []entry{
 	{StatusEncoding, "Encoding: %s", "编码：%s"},
 	{StatusRecoveredDraft, "Recovered unsaved changes", "已恢复未保存的更改"},
 	{StatusWriteFailed, "Could not save the file", "无法保存文件"},
+	{StatusRenameFailed, "Could not rename the file", "无法重命名文件"},
+	{StatusWordCountZero, "0 words", "0 字"},
 
 	{EmptyTitle, "Start writing", "开始写作"},
 	{EmptyPlaceholder, "Type something…", "输入一些内容…"},
@@ -348,6 +359,7 @@ var entries = []entry{
 
 	{ToolbarSourceMode, "Source Mode", "源码模式"},
 	{ToolbarSplitView, "Split View", "分屏视图"},
+	{ToolbarPreview, "Preview", "预览"},
 	{ToolbarToggleSidebar, "Toggle Sidebar", "切换侧边栏"},
 	{DialogCancel, "Cancel", "取消"},
 	{DialogOK, "OK", "确定"},

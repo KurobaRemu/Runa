@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -41,6 +42,7 @@ type Controller struct {
 	noticeGen   int
 	subs        map[int]func()
 	layouts     map[int]func()
+	gitSubs     map[int]func()
 	nextSub     int
 	watchOn     bool
 	watches     map[string]context.CancelFunc
@@ -64,7 +66,7 @@ func NewController(opts Options) (*Controller, error) {
 	}
 	c := &Controller{app: shell.NewAppState(nil, loader), store: store, sessions: settings.NewSessionStore(opts.StateDir),
 		drafts: drafts, config: cfg, lang: i18n.Lang(cfg.Language), typography: typography(cfg),
-		subs: map[int]func(){}, layouts: map[int]func(){}, watches: map[string]context.CancelFunc{},
+		subs: map[int]func(){}, layouts: map[int]func(){}, gitSubs: map[int]func(){}, watches: map[string]context.CancelFunc{},
 		observers: map[string]observer{}, syncing: map[string]bool{}, watchOn: opts.Watch, lastErr: cfgErr}
 	session, err := c.sessions.Load(); if err != nil { return nil, err }
 	for _, win := range session.Windows { if win != nil { _ = c.app.InsertWindow(win) } }
@@ -124,7 +126,13 @@ func (c *Controller) Config() settings.Settings { c.mu.Lock(); defer c.mu.Unlock
 func (c *Controller) Language() i18n.Lang { c.mu.Lock(); defer c.mu.Unlock(); return i18n.Resolve(c.lang) }
 func (c *Controller) Typography() theme.Typography { c.mu.Lock(); defer c.mu.Unlock(); return c.typography }
 func (c *Controller) Touch() { c.changed() }
-func (c *Controller) Tree() *workspace.Tree { return c.tree }
+// Tree returns the workspace tree, safe to call while OpenFolder is loading
+// another folder on a background goroutine.
+func (c *Controller) Tree() *workspace.Tree {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.tree
+}
 func (c *Controller) Document(key string) *shell.ManagedDoc { return c.app.DocumentPool().Get(key) }
 func (c *Controller) Snapshot() []*shell.WindowState { c.mu.Lock(); defer c.mu.Unlock(); return c.app.Snapshot() }
 func (c *Controller) Subscribe(fn func()) func() {
@@ -135,16 +143,24 @@ func (c *Controller) SubscribeLayout(fn func()) func() {
 	c.mu.Lock(); id := c.nextSub; c.nextSub++; c.layouts[id] = fn; c.mu.Unlock()
 	return func() { c.mu.Lock(); delete(c.layouts, id); c.mu.Unlock() }
 }
+// SubscribeGit tells fn when the workspace's git status changed.
+func (c *Controller) SubscribeGit(fn func()) func() {
+	c.mu.Lock(); id := c.nextSub; c.nextSub++; c.gitSubs[id] = fn; c.mu.Unlock()
+	return func() { c.mu.Lock(); delete(c.gitSubs, id); c.mu.Unlock() }
+}
 func (c *Controller) changed() {
 	c.schedule()
 	c.emit(c.subs); c.emit(c.layouts)
 }
 func (c *Controller) metaChanged() { c.emit(c.subs) }
+func (c *Controller) gitChanged()  { c.emit(c.gitSubs) }
 func (c *Controller) emit(subs map[int]func()) {
 	c.mu.Lock(); fns := make([]func(), 0, len(subs)); for _, fn := range subs { fns = append(fns, fn) }
 	c.mu.Unlock(); for _, fn := range fns { fn() }
 }
 func (c *Controller) SetPostUI(fn func(string, func())) { c.mu.Lock(); c.postUI = fn; c.mu.Unlock() }
+// Persist schedules a Hot Exit session write without rebuilding any window.
+func (c *Controller) Persist() { c.schedule() }
 func (c *Controller) ActiveTab() *shell.TabState {
 	if win := c.app.ActiveWindow(); win != nil { return win.ActiveTab() }
 	return nil
@@ -218,24 +234,54 @@ func (c *Controller) OpenPath(path string) error {
 func (c *Controller) OpenFolder(path string) error {
 	tree, err := workspace.NewTree(path)
 	if err != nil { return err }
-	c.tree = tree; _ = tree.Expand(""); c.changed()
+	c.mu.Lock(); c.tree = tree; c.mu.Unlock()
+	_ = tree.Expand(""); c.changed()
 	if c.app.ActiveWindow() == nil { _, _ = c.NewWindow() }
+	go c.loadGitStatus(tree)
 	return nil
 }
+
+// loadGitStatus fills the tree's status dots asynchronously. A folder outside
+// a repository, or a missing git binary, is a silent no-op.
+func (c *Controller) loadGitStatus(tree *workspace.Tree) {
+	if tree == nil { return }
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "status", "--porcelain")
+	cmd.Dir = tree.Root()
+	cmd.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	out, err := cmd.Output()
+	if err != nil { return }
+	c.mu.Lock(); current, closed, post := c.tree == tree, c.closed, c.postUI; c.mu.Unlock()
+	if !current { return }
+	if closed { return }
+	status := parseGitStatus(string(out))
+	notify := func() { tree.SetGitStatus(status); c.gitChanged() }
+	if post != nil { post(tree.Root(), notify) } else { notify() }
+}
+
+func parseGitStatus(output string) map[string]workspace.GitStatus {
+	return workspace.ParseGitStatusPorcelain(output)
+}
 func (c *Controller) ToggleFolder(node *workspace.Node) {
-	if c.tree == nil || node == nil || !node.IsDir { return }
-	if node.Expanded { _ = c.tree.Collapse(node.RelPath) } else { _ = c.tree.Expand(node.RelPath) }
+	tree := c.Tree()
+	if tree == nil || node == nil || !node.IsDir { return }
+	if node.Expanded { _ = tree.Collapse(node.RelPath) } else { _ = tree.Expand(node.RelPath) }
 	c.changed()
 }
 func (c *Controller) OpenNode(node *workspace.Node) error {
-	if c.tree == nil || node == nil || node.IsDir { return nil }
-	return c.OpenPath(filepath.Join(c.tree.Root(), filepath.FromSlash(node.RelPath)))
+	tree := c.Tree()
+	if tree == nil || node == nil || node.IsDir { return nil }
+	return c.OpenPath(filepath.Join(tree.Root(), filepath.FromSlash(node.RelPath)))
 }
 func (c *Controller) ActivateTab(id string) { c.ActivateTabIn(c.app.ActiveWindowID(), id) }
 func (c *Controller) ActivateTabIn(winID, id string) {
 	win := c.app.Window(winID)
 	if win == nil { return }
-	if tab := tabByID(win, id); tab != nil { c.activateTab(win, tab) }
+	tab := tabByID(win, id)
+	if tab == nil { return }
+	if win.ActiveTabID == id && tab.Hydrated && c.app.ActiveWindowID() == winID { return }
+	c.activateTab(win, tab)
 	c.changed()
 }
 func (c *Controller) CloseTab(id string) { c.CloseTabIn(c.app.ActiveWindowID(), id) }
@@ -265,6 +311,14 @@ func (c *Controller) SplitDual() {
 	tab := win.ActiveTab()
 	_, _ = c.app.SplitSameDocDualMode(win.ID, tab.ID, tab.FocusedPaneID); c.Prune(); c.changed()
 }
+// ToggleSourceMode flips the focused pane between WYSIWYG and Source in place.
+func (c *Controller) ToggleSourceMode() {
+	win := c.app.ActiveWindow()
+	if win == nil || win.ActiveTab() == nil { return }
+	tab := win.ActiveTab()
+	if _, err := c.app.TogglePaneMode(win.ID, tab.ID, tab.FocusedPaneID); err != nil { return }
+	c.Prune(); c.changed()
+}
 func (c *Controller) MoveTabToNewWindow(winID, tabID string) (*shell.WindowState, error) {
 	dst, err := c.app.MoveTabToNewWindow(winID, tabID)
 	if err == nil && dst != nil { if tab := dst.ActiveTab(); tab != nil && !tab.Hydrated { c.restoreTab(tab) } }
@@ -290,6 +344,14 @@ func (c *Controller) ToggleSidebarIn(winID string) {
 func (c *Controller) SetSidebarVisible(winID string, visible bool) {
 	if win := c.app.Window(winID); win != nil {
 		c.mu.Lock(); win.Sidebar.Visible = visible; c.mu.Unlock(); c.changed()
+	}
+}
+// SetSidebarWidth persists a drag-resized sidebar width without rebuilding.
+func (c *Controller) SetSidebarWidth(winID string, width float32) {
+	if win := c.app.Window(winID); win != nil {
+		metrics := theme.DefaultMetrics()
+		width = max(metrics.SidebarMinW, min(metrics.SidebarMaxW, width))
+		c.mu.Lock(); win.Sidebar.Width = width; c.mu.Unlock(); c.schedule()
 	}
 }
 func (c *Controller) SetPanel(panel shell.SidebarPanel) { c.SetPanelIn(c.app.ActiveWindowID(), panel) }
@@ -352,14 +414,61 @@ func (c *Controller) SaveActiveAs(path string) error {
 	if err != nil { return err }
 	newKey, err := c.app.RenameDocument(old, canonical)
 	if err != nil { return err }
+	if err := c.app.DocumentPool().Save(newKey); err != nil { return err }
+	c.migrateKey(old, newKey)
+	c.Prune(); c.changed()
+	return nil
+}
+// RenameSavedFile renames an open file on disk atomically in its own folder,
+// appends .md when the new name has no extension, and migrates the pool,
+// watcher and source observer to the new key.
+func (c *Controller) RenameSavedFile(key, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" { return nil }
+	key = strings.TrimSpace(key)
+	if shell.IsDraftKey(key) { return shell.ErrNoDocumentPath }
+	if canonical, err := shell.CanonicalPath(key); err == nil { key = canonical }
+	md := c.Document(key)
+	if md == nil || md.Draft() || md.Path == "" { return shell.ErrNoDocumentPath }
+	base := filepath.Base(name)
+	if base == "." || base == string(filepath.Separator) || base == "" { return nil }
+	if filepath.Ext(base) == "" { base += ".md" }
+	oldPath := md.Path
+	newPath := filepath.Join(filepath.Dir(oldPath), base)
+	if newPath == oldPath { return nil }
+	if _, err := os.Lstat(newPath); err == nil {
+		c.setNotice(i18n.StatusRenameFailed)
+		return fmt.Errorf("uiapp: rename target exists: %s", newPath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		c.setNotice(i18n.StatusRenameFailed)
+		return err
+	}
+	if err := os.Rename(oldPath, newPath); err != nil {
+		c.setNotice(i18n.StatusRenameFailed)
+		return err
+	}
+	newKey, err := c.app.RenameDocument(oldPath, newPath)
+	if err != nil {
+		_ = os.Rename(newPath, oldPath)
+		c.setNotice(i18n.StatusRenameFailed)
+		return err
+	}
+	if tree := c.Tree(); tree != nil {
+		if rel, err := filepath.Rel(tree.Root(), oldPath); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			_ = tree.Refresh(filepath.Dir(rel)); go c.loadGitStatus(tree)
+		}
+	}
+	c.migrateKey(oldPath, newKey)
+	c.Prune(); c.changed()
+	return nil
+}
+func (c *Controller) migrateKey(old, newKey string) {
 	c.mu.Lock(); obs, observed := c.observers[old]; if observed { delete(c.observers, old) }
 	watch := c.watches[old]; delete(c.watches, old); c.mu.Unlock()
 	if obs.cancel != nil { obs.cancel() }; if watch != nil { watch() }
-	if err := c.app.DocumentPool().Save(newKey); err != nil { return err }
 	_ = c.drafts.Delete(old); _ = c.drafts.Delete(newKey)
 	if observed { _ = c.BindSource(newKey, obs.refresh) }
-	c.watchPath(newKey); c.Prune(); c.changed()
-	return nil
+	c.watchPath(newKey)
 }
 func (c *Controller) RenameActiveTab(name string) error {
 	win := c.app.ActiveWindow()
@@ -380,7 +489,7 @@ func (c *Controller) OpenRelativeLink(raw, baseDir string) error {
 	path, err := url.PathUnescape(parsed.Path)
 	if err != nil { return err }
 	if !markdownPath(path) { return nil }
-	if baseDir == "" && c.tree != nil { baseDir = c.tree.Root() }
+	if baseDir == "" { if tree := c.Tree(); tree != nil { baseDir = tree.Root() } }
 	return c.OpenPath(filepath.Join(baseDir, filepath.FromSlash(path)))
 }
 func markdownPath(path string) bool {
