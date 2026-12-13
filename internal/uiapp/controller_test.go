@@ -627,6 +627,251 @@ func TestRenameSavedFileOnDisk(t *testing.T) {
 	if tab == nil || tab.FocusedLeaf() == nil || tab.FocusedLeaf().DocKey != newKey {
 		t.Fatal("tab was not migrated to the renamed key")
 	}
+	recent := controller.RecentFiles()
+	if len(recent) == 0 || recent[0] != newKey {
+		t.Fatalf("recent files after rename = %v, want %q first", recent, newKey)
+	}
+	for _, item := range recent {
+		if item == oldKey {
+			t.Fatalf("recent files kept the old renamed path %q", oldKey)
+		}
+	}
+}
+
+func TestRecentFilesFollowTreeRenameAndTrash(t *testing.T) {
+	controller := testController(t)
+	root, trash := t.TempDir(), filepath.Join(t.TempDir(), "trash")
+	for _, rel := range []string{"drafts/one.md", "drafts/two.md", "keep.md"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("# "+rel+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree, err := workspace.NewTreeWithOptions(root, workspace.TreeOptions{TrashDir: trash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tree.Expand(""); err != nil {
+		t.Fatal(err)
+	}
+	controller.mu.Lock()
+	controller.tree = tree
+	controller.mu.Unlock()
+	for _, rel := range []string{"drafts/one.md", "drafts/two.md", "keep.md"} {
+		if err := controller.OpenPath(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	canonical := func(rel string) string {
+		t.Helper()
+		path, err := shell.CanonicalPath(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	check := func(want ...string) {
+		t.Helper()
+		got := controller.RecentFiles()
+		if len(got) != len(want) {
+			t.Fatalf("recent files = %v, want %v", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("recent files = %v, want %v", got, want)
+			}
+		}
+	}
+	one, two, keep := canonical("drafts/one.md"), canonical("drafts/two.md"), canonical("keep.md")
+	check(keep, two, one)
+
+	if err := controller.RenameTreeEntry(tree, "drafts", "archive"); err != nil {
+		t.Fatal(err)
+	}
+	check(keep, canonical("archive/two.md"), canonical("archive/one.md"))
+
+	if err := controller.TrashTreeEntry(tree, "archive"); err != nil {
+		t.Fatal(err)
+	}
+	check(keep)
+	if err := controller.TrashTreeEntry(tree, "keep.md"); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func TestSaveAsExistingFileKeepsBothRecentEntries(t *testing.T) {
+	controller := testController(t)
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "old.md")
+	if err := os.WriteFile(oldPath, []byte("# Old\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.OpenPath(oldPath); err != nil {
+		t.Fatal(err)
+	}
+	oldKey, err := shell.CanonicalPath(oldPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPath := filepath.Join(dir, "copy.md")
+	if err := controller.SaveActiveAs(newPath); err != nil {
+		t.Fatal(err)
+	}
+	newKey, err := shell.CanonicalPath(newPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(oldPath); err != nil {
+		t.Fatalf("save-as removed the original file: %v", err)
+	}
+	got := controller.RecentFiles()
+	if len(got) != 2 || got[0] != newKey || got[1] != oldKey {
+		t.Fatalf("recent files after save-as = %v, want [%q %q]", got, newKey, oldKey)
+	}
+}
+
+func TestRecentSiblingPrefixIsolation(t *testing.T) {
+	controller := testController(t)
+	root, trash := t.TempDir(), filepath.Join(t.TempDir(), "trash")
+	for _, rel := range []string{"drafts/one.md", "drafts2/a.md"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("# "+rel+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree, err := workspace.NewTreeWithOptions(root, workspace.TreeOptions{TrashDir: trash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tree.Expand(""); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"drafts/one.md", "drafts2/a.md"} {
+		if err := controller.OpenPath(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	canonical := func(rel string) string {
+		t.Helper()
+		path, err := shell.CanonicalPath(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	sibling := canonical("drafts2/a.md")
+	if err := controller.RenameTreeEntry(tree, "drafts", "archive"); err != nil {
+		t.Fatal(err)
+	}
+	got := controller.RecentFiles()
+	if len(got) != 2 || got[0] != sibling || got[1] != canonical("archive/one.md") {
+		t.Fatalf("recent files after folder rename = %v, want [%q %q]", got, sibling, canonical("archive/one.md"))
+	}
+	if err := controller.TrashTreeEntry(tree, "archive"); err != nil {
+		t.Fatal(err)
+	}
+	got = controller.RecentFiles()
+	if len(got) != 1 || got[0] != sibling {
+		t.Fatalf("recent files after trashing the renamed folder = %v, want [%q]", got, sibling)
+	}
+}
+
+func TestRenameTreeEntryClosedFileAndDeduplicatesRecent(t *testing.T) {
+	controller := testController(t)
+	root, trash := t.TempDir(), filepath.Join(t.TempDir(), "trash")
+	for _, rel := range []string{"closed.md", "stale.md", "open.md"} {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.WriteFile(path, []byte("# "+rel+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tree, err := workspace.NewTreeWithOptions(root, workspace.TreeOptions{TrashDir: trash})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tree.Expand(""); err != nil {
+		t.Fatal(err)
+	}
+	openAndClose := func(rel string) {
+		t.Helper()
+		if err := controller.OpenPath(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
+			t.Fatal(err)
+		}
+		tab := controller.ActiveTab()
+		if tab == nil {
+			t.Fatal("opened file has no active tab")
+		}
+		controller.CloseTab(tab.ID)
+	}
+	canonical := func(rel string) string {
+		t.Helper()
+		path, err := shell.CanonicalPath(filepath.Join(root, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	openAndClose("closed.md")
+	if err := controller.RenameTreeEntry(tree, "closed.md", "moved.md"); err != nil {
+		t.Fatal(err)
+	}
+	if tree.Node("moved.md") == nil || tree.Node("closed.md") != nil {
+		t.Fatal("tree did not reflect the closed-file rename")
+	}
+	got := controller.RecentFiles()
+	if len(got) != 1 || got[0] != canonical("moved.md") {
+		t.Fatalf("recent files after closed-file rename = %v, want [%q]", got, canonical("moved.md"))
+	}
+
+	openAndClose("stale.md")
+	stalePath := filepath.Join(root, "stale.md")
+	if err := os.Remove(stalePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.RenameTreeEntry(tree, "moved.md", "stale.md"); err != nil {
+		t.Fatal(err)
+	}
+	got = controller.RecentFiles()
+	if len(got) != 1 || got[0] != canonical("stale.md") {
+		t.Fatalf("recent files after renaming onto a stale recent path = %v, want [%q]", got, canonical("stale.md"))
+	}
+
+	if err := controller.OpenPath(filepath.Join(root, "open.md")); err != nil {
+		t.Fatal(err)
+	}
+	openKey := canonical("open.md")
+	doc := controller.Document(openKey)
+	if doc == nil {
+		t.Fatal("open file has no document")
+	}
+	changes := 0
+	unsubscribe := controller.Subscribe(func() { changes++ })
+	defer unsubscribe()
+	if err := controller.RenameTreeEntry(tree, "open.md", "opened.md"); err != nil {
+		t.Fatal(err)
+	}
+	if changes == 0 {
+		t.Fatal("renaming an open file did not notify subscribers")
+	}
+	openedKey := canonical("opened.md")
+	if controller.Document(openKey) != nil || controller.Document(openedKey) != doc {
+		t.Fatal("open document was not migrated to the renamed file")
+	}
+	if controller.ActiveKey() != openedKey {
+		t.Fatalf("active key after renaming an open file = %q, want %q", controller.ActiveKey(), openedKey)
+	}
+	got = controller.RecentFiles()
+	if len(got) != 2 || got[0] != openedKey || got[1] != canonical("stale.md") {
+		t.Fatalf("recent files after renaming an open file = %v, want [%q %q]", got, openedKey, canonical("stale.md"))
+	}
 }
 
 func TestGitStatusParsing(t *testing.T) {

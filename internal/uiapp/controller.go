@@ -228,6 +228,76 @@ func (c *Controller) recordRecent(path string) {
 	c.recent = out
 }
 
+func (c *Controller) renameRecentLocked(oldPath, newPath string) {
+	if strings.TrimSpace(oldPath) == "" || strings.TrimSpace(newPath) == "" {
+		return
+	}
+	if shell.IsDraftKey(oldPath) || shell.IsDraftKey(newPath) {
+		return
+	}
+	oldCanonical, err := shell.CanonicalPath(oldPath)
+	if err != nil {
+		return
+	}
+	newCanonical, err := shell.CanonicalPath(newPath)
+	if err != nil {
+		return
+	}
+	if oldCanonical == newCanonical {
+		return
+	}
+	oldPrefix := oldCanonical + string(os.PathSeparator)
+	out := make([]string, 0, len(c.recent))
+	seen := make(map[string]bool, len(c.recent))
+	for _, item := range c.recent {
+		normalized, updated := filepath.Clean(item), filepath.Clean(item)
+		if normalized == oldCanonical {
+			updated = newCanonical
+		} else if strings.HasPrefix(normalized, oldPrefix) {
+			updated = filepath.Join(newCanonical, strings.TrimPrefix(normalized, oldPrefix))
+		}
+		if seen[updated] {
+			continue
+		}
+		seen[updated] = true
+		out = append(out, updated)
+	}
+	c.recent = out
+}
+
+func (c *Controller) removeRecentLocked(path string) {
+	if strings.TrimSpace(path) == "" || shell.IsDraftKey(path) {
+		return
+	}
+	target, err := shell.CanonicalPath(path)
+	if err != nil {
+		return
+	}
+	target = filepath.Clean(target)
+	prefix := target + string(os.PathSeparator)
+	out := make([]string, 0, len(c.recent))
+	for _, item := range c.recent {
+		normalized := filepath.Clean(item)
+		if normalized == target || strings.HasPrefix(normalized, prefix) {
+			continue
+		}
+		out = append(out, normalized)
+	}
+	c.recent = out
+}
+
+func (c *Controller) renameRecent(oldPath, newPath string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.renameRecentLocked(oldPath, newPath)
+}
+
+func (c *Controller) removeRecent(path string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.removeRecentLocked(path)
+}
+
 func (c *Controller) OpenFiles() []string {
 	var out []string
 	seen := map[string]bool{}
@@ -734,6 +804,7 @@ func (c *Controller) RenameSavedFile(key, name string) error {
 		}
 	}
 	c.migrateKey(oldPath, newKey)
+	c.renameRecent(oldPath, newPath)
 	c.Prune(); c.changed()
 	return nil
 }
@@ -762,8 +833,8 @@ func (c *Controller) migrateKey(old, newKey string) {
 	c.rebindImageSource(old, newKey)
 }
 
-// migrateTreeRename keeps every open document under a renamed folder linked
-// to its moved path.
+// migrateTreeRename keeps every open document under a renamed file or folder
+// linked to its moved path.
 func (c *Controller) migrateTreeRename(oldPath, newPath string) {
 	for _, oldKey := range c.openKeys() {
 		if !pathAtOrUnder(oldKey, oldPath) {
@@ -781,8 +852,41 @@ func (c *Controller) migrateTreeRename(oldPath, newPath string) {
 		}
 		c.migrateKey(oldKey, newKey)
 	}
+	c.renameRecent(oldPath, newPath)
 	c.Prune()
 	c.changed()
+}
+
+// RenameTreeEntry renames a workspace file or folder while keeping open
+// documents and recent-file entries pointed at their new paths.
+func (c *Controller) RenameTreeEntry(tree *workspace.Tree, oldRel, newRel string) error {
+	if tree == nil {
+		return errors.New("uiapp: no workspace tree")
+	}
+	node := tree.Node(oldRel)
+	if node == nil {
+		return errors.New("uiapp: tree entry not found")
+	}
+	oldPath := filepath.Join(tree.Root(), filepath.FromSlash(oldRel))
+	newPath := filepath.Join(tree.Root(), filepath.FromSlash(newRel))
+	if err := tree.Rename(oldRel, newRel); err != nil {
+		return err
+	}
+	c.migrateTreeRename(oldPath, newPath)
+	return nil
+}
+
+// TrashTreeEntry moves a workspace entry to the trash and drops it from recent files.
+func (c *Controller) TrashTreeEntry(tree *workspace.Tree, rel string) error {
+	if tree == nil {
+		return errors.New("uiapp: no workspace tree")
+	}
+	path := filepath.Join(tree.Root(), filepath.FromSlash(rel))
+	if err := tree.Delete(rel); err != nil {
+		return err
+	}
+	c.removeRecent(path)
+	return nil
 }
 
 // markTreeDeleted preserves open documents taken out with a folder. Their

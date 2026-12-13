@@ -152,7 +152,7 @@ func (h *windowHost) treeMenu(m *ui.Menu, tree *workspace.Tree, node *workspace.
 	m.Item(i18n.T(lang, i18n.SidebarRename)).OnClick(func() { h.beginTreeRename(node) })
 	m.Item(i18n.T(lang, i18n.SidebarDelete)).Danger().OnClick(func() {
 		deletedPath := filepath.Join(tree.Root(), filepath.FromSlash(node.RelPath))
-		if err := tree.Delete(node.RelPath); err != nil {
+		if err := h.ctrl.TrashTreeEntry(tree, node.RelPath); err != nil {
 			h.ctrl.recordErr(err)
 			return
 		}
@@ -285,7 +285,6 @@ func (h *windowHost) commitTreeRename() {
 	}
 	newRel := pathpkg.Join(parent, name)
 	oldPath := filepath.Join(tree.Root(), filepath.FromSlash(oldRel))
-	newPath := filepath.Join(tree.Root(), filepath.FromSlash(newRel))
 	if !node.IsDir && h.ctrl.Document(oldPath) != nil {
 		if err := h.ctrl.RenameSavedFile(oldPath, name); err != nil {
 			h.ctrl.recordErr(err)
@@ -293,13 +292,10 @@ func (h *windowHost) commitTreeRename() {
 		}
 		return
 	}
-	if err := tree.Rename(oldRel, newRel); err != nil {
+	if err := h.ctrl.RenameTreeEntry(tree, oldRel, newRel); err != nil {
 		h.ctrl.recordErr(err)
 		h.ctrl.setNotice(i18n.StatusRenameFailed)
 		return
-	}
-	if node.IsDir {
-		h.ctrl.migrateTreeRename(oldPath, newPath)
 	}
 	h.ctrl.Touch()
 	h.ctrl.setNotice(i18n.StatusRenamed)

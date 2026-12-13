@@ -25,6 +25,7 @@ type AppOptions struct {
 	CaptureProxy          bool
 	CaptureDir            string
 	ExitAfter, ForceLight bool
+	Headless              bool
 	SpellChecker          SpellChecker
 }
 
@@ -37,6 +38,8 @@ type App struct {
 	prefsWin          *mygo.Window
 	prefsState        *prefsState
 	prefsCtx          *ui.Context
+	prefsFocused      bool
+	closePrefsFn      func()
 	metrics           theme.Metrics
 	pair              theme.Pair
 	theme             theme.Theme
@@ -52,6 +55,7 @@ type App struct {
 	flipped, capture  bool
 	captureDir        string
 	exitAfter         bool
+	headless          bool
 	frames            atomic.Int64
 	subs              []func()
 	spelling          *spellingService
@@ -105,7 +109,7 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 	a := &App{ctrl: ctrl, hosts: map[string]*windowHost{}, pendingPos: map[string]mygo.Point{}, metrics: theme.DefaultMetrics(), pair: pair, theme: initial,
 		pal: ui.NewSignal(initial.Palette), typewriter: ui.NewSignal(cfg.TypewriterMode), focus: ui.NewSignal(cfg.FocusMode),
 		cliOpen: ui.NewSignal(false), cliTitle: ui.NewSignal(""), cliBody: ui.NewSignal(""),
-		capture: opts.CaptureProxy, captureDir: opts.CaptureDir, exitAfter: opts.ExitAfter}
+		capture: opts.CaptureProxy, captureDir: opts.CaptureDir, exitAfter: opts.ExitAfter, headless: opts.Headless}
 	a.exports = newExportService(a)
 	a.rt = initial.ToRichtextTheme(ctrl.Typography())
 	checker := opts.SpellChecker
@@ -203,7 +207,7 @@ func (a *App) newHost(id string) *windowHost {
 
 func (a *App) openHost(id string) *windowHost {
 	host := a.newHost(id)
-	if host.win != nil || a.ctrl.App().Window(id) == nil {
+	if host.win != nil || a.headless || a.ctrl.App().Window(id) == nil {
 		return host
 	}
 	win := mygo.NewWindow(mygo.WindowOptions{Title: appName, Width: 1200, Height: 800,
@@ -216,7 +220,12 @@ func (a *App) openHost(id string) *windowHost {
 	}
 	win.OnClose(func(*mygo.CloseEvent) { _ = a.ctrl.Flush() })
 	win.OnClosed(func() { a.windowClosed(id) })
-	win.OnFocus(func() { _ = a.ctrl.App().SetActiveWindow(id) })
+	win.OnFocus(func() {
+		a.mu.Lock()
+		a.prefsFocused = false
+		a.mu.Unlock()
+		_ = a.ctrl.App().SetActiveWindow(id)
+	})
 	win.Show()
 	a.mu.Lock()
 	host.win = win
@@ -949,7 +958,7 @@ func (a *App) Focus() {
 func (a *App) Close() {
 	a.mu.Lock()
 	prefs := a.prefsWin
-	a.prefsWin, a.prefsCtx = nil, nil
+	a.prefsWin, a.prefsCtx, a.prefsFocused = nil, nil, false
 	a.mu.Unlock()
 	if prefs != nil {
 		prefs.Close()
@@ -1052,7 +1061,14 @@ func accelerator(id keymap.CommandID) string {
 	return text
 }
 
-func (a *App) command(id keymap.CommandID) {
+func (a *App) command(id keymap.CommandID) { a.dispatchCommand(id) }
+
+func (a *App) dispatchCommand(id keymap.CommandID) {
+	if id == keymap.CmdClosePaneOrTab || id == keymap.CmdCloseWindow {
+		if a.closePreferencesIfFocused() {
+			return
+		}
+	}
 	switch id {
 	case keymap.CmdNewTab:
 		if a.activeHost() == nil {

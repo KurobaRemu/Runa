@@ -67,6 +67,11 @@ func (a *App) openPreferences() {
 		win := a.prefsWin
 		a.mu.Unlock()
 		win.Focus()
+		a.mu.Lock()
+		if a.prefsWin == win {
+			a.prefsFocused = true
+		}
+		a.mu.Unlock()
 		return
 	}
 	a.mu.Unlock()
@@ -80,6 +85,21 @@ func (a *App) openPreferences() {
 		a.mu.Lock()
 		if a.prefsWin == win {
 			a.prefsWin, a.prefsCtx = nil, nil
+			a.prefsFocused = false
+		}
+		a.mu.Unlock()
+	})
+	win.OnFocus(func() {
+		a.mu.Lock()
+		if a.prefsWin == win {
+			a.prefsFocused = true
+		}
+		a.mu.Unlock()
+	})
+	win.OnBlur(func() {
+		a.mu.Lock()
+		if a.prefsWin == win {
+			a.prefsFocused = false
 		}
 		a.mu.Unlock()
 	})
@@ -89,17 +109,50 @@ func (a *App) openPreferences() {
 		a.mu.Unlock()
 		win.Close()
 		existing.Focus()
+		a.mu.Lock()
+		if a.prefsWin == existing {
+			a.prefsFocused = true
+		}
+		a.mu.Unlock()
 		return
 	}
 	a.prefsWin = win
 	a.mu.Unlock()
 	win.Show()
+	win.Focus()
+	a.mu.Lock()
+	if a.prefsWin == win {
+		a.prefsFocused = true
+	}
+	a.mu.Unlock()
 }
 
 func (a *App) preferencesOpen() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.prefsWin != nil
+}
+
+func (a *App) closePreferencesIfFocused() bool {
+	a.mu.Lock()
+	win, focused, closeFn := a.prefsWin, a.prefsFocused, a.closePrefsFn
+	a.mu.Unlock()
+	if win == nil {
+		if closeFn == nil || !focused {
+			return false
+		}
+		closeFn()
+		return true
+	}
+	if !focused && !win.IsFocused() {
+		return false
+	}
+	if closeFn != nil {
+		closeFn()
+	} else {
+		win.Close()
+	}
+	return true
 }
 
 // applySettings persists a settings change and previews it on every window.
