@@ -35,6 +35,7 @@ type Controller struct {
 	typography  theme.Typography
 	tree        *workspace.Tree
 	timer       *time.Timer
+	closed      bool
 	notice      i18n.Key
 	noticeUntil time.Time
 	noticeGen   int
@@ -135,6 +136,7 @@ func (c *Controller) SubscribeLayout(fn func()) func() {
 	return func() { c.mu.Lock(); delete(c.layouts, id); c.mu.Unlock() }
 }
 func (c *Controller) changed() {
+	c.schedule()
 	c.emit(c.subs); c.emit(c.layouts)
 }
 func (c *Controller) metaChanged() { c.emit(c.subs) }
@@ -370,7 +372,7 @@ func (c *Controller) RenameTab(winID, tabID, name string) error {
 	if win := c.app.Window(winID); win != nil {
 		for _, tab := range win.Tabs { if tab.ID == tabID { tab.Title = name; break } }
 	}
-	c.mu.Unlock(); c.schedule(); c.changed(); return nil
+	c.mu.Unlock(); c.changed(); return nil
 }
 func (c *Controller) OpenRelativeLink(raw, baseDir string) error {
 	parsed, err := url.Parse(raw)
@@ -453,7 +455,7 @@ func (c *Controller) Notice() i18n.Key {
 }
 func (c *Controller) schedule() {
 	c.mu.Lock(); defer c.mu.Unlock()
-	if !c.config.HotExit { return }
+	if c.closed || !c.config.HotExit { return }
 	if c.timer != nil { c.timer.Stop() }
 	c.timer = time.AfterFunc(hotExitDelay, func() { _ = c.Flush() })
 }
@@ -517,6 +519,8 @@ func (c *Controller) UpdateSettings(next settings.Settings) error {
 }
 func (c *Controller) Close() error {
 	c.mu.Lock()
+	c.closed = true
+	if c.timer != nil { c.timer.Stop(); c.timer = nil }
 	cancels := make([]context.CancelFunc, 0, len(c.watches))
 	for _, cancel := range c.watches { cancels = append(cancels, cancel) }
 	observers := make([]func(), 0, len(c.observers))

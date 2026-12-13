@@ -4,9 +4,12 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/KurobaRemu/Runa/internal/i18n"
+	"github.com/KurobaRemu/Runa/internal/shell"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
@@ -84,6 +87,7 @@ func TestHotExitCrashRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = controller.Close() })
 	key := controller.ActiveKey()
 	doc := controller.Document(key)
 	if doc == nil {
@@ -199,6 +203,7 @@ func TestSavedRecoveredDraftDoesNotResurrect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = first.Close() })
 	if err := first.OpenPath(file); err != nil {
 		t.Fatal(err)
 	}
@@ -223,6 +228,7 @@ func TestSavedRecoveredDraftDoesNotResurrect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = second.Close() })
 	restored := second.Document(key)
 	if restored == nil || restored.Doc.Source() != recovered {
 		t.Fatal("hot-exit draft was not restored")
@@ -346,6 +352,7 @@ func TestFlushPrunesClosedDirtyDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = controller.Close() })
 	closedKey := controller.ActiveKey()
 	doc := controller.Document(closedKey)
 	if doc == nil {
@@ -423,6 +430,7 @@ func TestSessionRestoreHydratesEveryWindow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = controller.Close() })
 	first := controller.App().ActiveWindow()
 	if first == nil {
 		t.Fatal("first window missing")
@@ -464,5 +472,80 @@ func TestSessionRestoreHydratesEveryWindow(t *testing.T) {
 	}
 	if got := restored.App().ActiveWindowID(); got != first.ID {
 		t.Fatalf("active window = %q, want %q", got, first.ID)
+	}
+}
+
+func TestSessionPersistsAfterOpenWithoutEdit(t *testing.T) {
+	stateDir := t.TempDir()
+	docsDir := t.TempDir()
+	hello := filepath.Join(docsDir, "hello.md")
+	cjk := filepath.Join(docsDir, "笔记.md")
+	if err := os.WriteFile(hello, []byte("# Hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cjk, []byte("# 笔记\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c1, err := NewController(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c1.Close() })
+	if err := c1.OpenPath(hello); err != nil {
+		t.Fatal(err)
+	}
+	if err := c1.OpenPath(cjk); err != nil {
+		t.Fatal(err)
+	}
+	helloKey, err := shell.CanonicalPath(hello)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cjkKey, err := shell.CanonicalPath(cjk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c1.ActiveKey(); got != cjkKey {
+		t.Fatalf("active key after open = %q, want %q", got, cjkKey)
+	}
+
+	sessionPath := filepath.Join(stateDir, "session.json")
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		data, err := os.ReadFile(sessionPath)
+		if err == nil && strings.Contains(string(data), helloKey) && strings.Contains(string(data), cjkKey) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("debounced session.json did not persist both opened tabs: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	c2, err := NewController(Options{StateDir: stateDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c2.Close() })
+
+	windows := c2.Snapshot()
+	if len(windows) != 1 {
+		t.Fatalf("restored windows = %d, want 1", len(windows))
+	}
+	if len(windows[0].Tabs) != 2 {
+		t.Fatalf("restored tabs = %d, want 2", len(windows[0].Tabs))
+	}
+	gotKeys := map[string]bool{}
+	for _, tab := range windows[0].Tabs {
+		for _, key := range tab.DocKeys() {
+			gotKeys[key] = true
+		}
+	}
+	if !gotKeys[helloKey] || !gotKeys[cjkKey] {
+		t.Fatalf("restored documents = %v, want %q and %q", gotKeys, helloKey, cjkKey)
+	}
+	if got := c2.ActiveKey(); got != cjkKey {
+		t.Fatalf("restored active key = %q, want %q", got, cjkKey)
 	}
 }
