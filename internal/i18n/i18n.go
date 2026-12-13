@@ -170,11 +170,17 @@ const (
 	SettingsPDFPaper             Key = "settings.pdf_paper"
 	SettingsPDFA4                Key = "settings.pdf_a4"
 	SettingsPDFLetter            Key = "settings.pdf_letter"
+	SettingsPDFMargin            Key = "settings.pdf_margin"
+	SettingsPDFMarginNormal      Key = "settings.pdf_margin_normal"
+	SettingsPDFMarginNarrow      Key = "settings.pdf_margin_narrow"
+	SettingsPDFMarginWide        Key = "settings.pdf_margin_wide"
 	SettingsLanguage             Key = "settings.language"
 	SettingsLanguageSystem       Key = "settings.language_system"
 	SettingsLanguageChinese      Key = "settings.language_chinese"
 	SettingsLanguageEnglish      Key = "settings.language_english"
 	SettingsRestoreDefaults      Key = "settings.restore_defaults"
+	SettingsIncreaseItem         Key = "settings.increase_item"
+	SettingsDecreaseItem         Key = "settings.decrease_item"
 )
 
 // Status and toast messages.
@@ -200,6 +206,29 @@ const (
 	StatusWriteFailed       Key = "status.write_failed"
 	StatusRenameFailed      Key = "status.rename_failed"
 	StatusWordCountZero     Key = "status.word_count_zero"
+)
+
+// Word statistics popover.
+const (
+	StatsTitle       Key = "stats.title"
+	StatsCJK         Key = "stats.cjk"
+	StatsEnglish     Key = "stats.english"
+	StatsCharacters  Key = "stats.characters"
+	StatsLines       Key = "stats.lines"
+	StatsLineEnding  Key = "stats.line_ending"
+	StatsEditSource  Key = "stats.edit_source"
+	StatsPreviewMode Key = "stats.preview_mode"
+)
+
+// Command-line tool installation.
+const (
+	InstallCLI             Key = "install.cli"
+	InstallSuccessTitle    Key = "install.success_title"
+	InstallSuccessBody     Key = "install.success_body"
+	InstallPermissionTitle Key = "install.permission_title"
+	InstallPermissionBody  Key = "install.permission_body"
+	InstallFailedTitle     Key = "install.failed_title"
+	InstallFailedBody      Key = "install.failed_body"
 )
 
 // Empty state.
@@ -373,11 +402,17 @@ var entries = []entry{
 	{SettingsPDFPaper, "PDF Paper Size", "PDF 纸张大小"},
 	{SettingsPDFA4, "A4", "A4"},
 	{SettingsPDFLetter, "Letter", "Letter"},
+	{SettingsPDFMargin, "PDF Margins", "PDF 页边距"},
+	{SettingsPDFMarginNormal, "Normal", "标准"},
+	{SettingsPDFMarginNarrow, "Narrow", "窄"},
+	{SettingsPDFMarginWide, "Wide", "宽"},
 	{SettingsLanguage, "Language", "语言"},
 	{SettingsLanguageSystem, "System", "跟随系统"},
 	{SettingsLanguageChinese, "简体中文", "简体中文"},
 	{SettingsLanguageEnglish, "English", "English"},
 	{SettingsRestoreDefaults, "Restore Defaults", "恢复默认"},
+	{SettingsIncreaseItem, "Increase %s", "增大%s"},
+	{SettingsDecreaseItem, "Decrease %s", "减小%s"},
 
 	{StatusSaved, "Saved", "已保存"},
 	{StatusSaving, "Saving…", "正在保存…"},
@@ -400,6 +435,23 @@ var entries = []entry{
 	{StatusWriteFailed, "Could not save the file", "无法保存文件"},
 	{StatusRenameFailed, "Could not rename the file", "无法重命名文件"},
 	{StatusWordCountZero, "0 words", "0 字"},
+
+	{StatsTitle, "Document Statistics", "文档统计"},
+	{StatsCJK, "CJK words", "中文字数"},
+	{StatsEnglish, "English words", "英文词数"},
+	{StatsCharacters, "Characters", "总字符"},
+	{StatsLines, "Lines", "行数"},
+	{StatsLineEnding, "Line ending", "换行符"},
+	{StatsEditSource, "Edit in Source Mode", "在源码模式中编辑"},
+	{StatsPreviewMode, "Return to Preview", "返回预览"},
+
+	{InstallCLI, "Install 'runa' Command…", "安装命令行工具 “runa”…"},
+	{InstallSuccessTitle, "Command Line Tool", "命令行工具"},
+	{InstallSuccessBody, "Linked /usr/local/bin/runa to %s.", "已将 /usr/local/bin/runa 链接到 %s。"},
+	{InstallPermissionTitle, "Could Not Install Command", "无法安装命令行工具"},
+	{InstallPermissionBody, "Permission denied. Run this command in Terminal:\n\n%s", "没有权限。请在终端执行：\n\n%s"},
+	{InstallFailedTitle, "Could Not Install Command", "无法安装命令行工具"},
+	{InstallFailedBody, "Could not create the link:\n\n%s", "无法创建链接：\n\n%s"},
 
 	{EmptyTitle, "Start writing", "开始写作"},
 	{EmptyPlaceholder, "Type something…", "输入一些内容…"},

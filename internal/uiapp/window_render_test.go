@@ -10,7 +10,10 @@ import (
 
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/keymap"
+	"github.com/KurobaRemu/Runa/internal/settings"
 	"github.com/KurobaRemu/Runa/internal/shell"
+	"github.com/KurobaRemu/Runa/internal/theme"
+	"github.com/KurobaRemu/Runa/internal/workspace"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -292,22 +295,33 @@ func TestSplitRatioPersists(t *testing.T) {
 func TestEveryEnabledMenuCommandIsHandled(t *testing.T) {
 	app := NewApp(testController(t), AppOptions{ForceLight: true})
 	t.Cleanup(func() { app.Close() })
-	deferred := map[keymap.CommandID]bool{
-		keymap.CmdPreferences: true,
-	}
 	enabled := map[keymap.CommandID]bool{
 		keymap.CmdQuickOpen: true, keymap.CmdJumpHeading: true,
 		keymap.CmdCommandPalette: true, keymap.CmdGlobalSearch: true,
 		keymap.CmdFind: true, keymap.CmdFindReplace: true,
+		keymap.CmdPreferences: true,
 	}
 	seen := map[keymap.CommandID]bool{}
+	var tour, install bool
 	var walk func(items []*mygo.MenuItem)
 	walk = func(items []*mygo.MenuItem) {
 		for _, item := range items {
 			if len(item.Submenu) > 0 {
 				walk(item.Submenu)
 			}
-			if item.Type == mygo.MenuItemSeparator || item.ID == "" {
+			if item.Type == mygo.MenuItemSeparator {
+				continue
+			}
+			tour = tour || item.Label == i18n.T(i18n.LangEN, i18n.EmptyTour)
+			install = install || item.Label == i18n.T(i18n.LangEN, i18n.InstallCLI)
+			if item.Disabled {
+				t.Errorf("menu item %q is disabled", item.Label)
+			}
+			if item.ID == "" {
+				if (item.Label == i18n.T(i18n.LangEN, i18n.EmptyTour) ||
+					item.Label == i18n.T(i18n.LangEN, i18n.InstallCLI)) && item.Click == nil {
+					t.Errorf("menu item %q has no handler", item.Label)
+				}
 				continue
 			}
 			id := keymap.CommandID(item.ID)
@@ -315,20 +329,8 @@ func TestEveryEnabledMenuCommandIsHandled(t *testing.T) {
 			if _, ok := keymap.Default().Command(id); !ok {
 				t.Errorf("menu item %q does not name a keymap command", item.ID)
 			}
-			if deferred[id] {
-				if !item.Disabled {
-					t.Errorf("deferred command %q is enabled", item.ID)
-				}
-				if item.Accelerator != "" {
-					t.Errorf("deferred command %q has accelerator %q", item.ID, item.Accelerator)
-				}
-				continue
-			}
 			if enabled[id] && item.Accelerator == "" {
 				t.Errorf("navigation command %q has no accelerator", item.ID)
-			}
-			if item.Disabled {
-				t.Errorf("implemented command %q is disabled", item.ID)
 			}
 			if item.Click == nil {
 				t.Errorf("implemented command %q has no handler", item.ID)
@@ -336,15 +338,16 @@ func TestEveryEnabledMenuCommandIsHandled(t *testing.T) {
 		}
 	}
 	walk(app.buildMenu().Items())
-	for id := range deferred {
-		if !seen[id] {
-			t.Errorf("deferred command %q is missing from the menu", id)
-		}
-	}
 	for id := range enabled {
 		if !seen[id] {
 			t.Errorf("navigation command %q is missing from the menu", id)
 		}
+	}
+	if !tour {
+		t.Error("Help menu has no Runa Tour item")
+	}
+	if !install {
+		t.Error("Runa menu has no CLI installation item")
 	}
 }
 
@@ -858,5 +861,366 @@ func TestQuickOpenRefreshesAfterFolderChange(t *testing.T) {
 	waitFile("beta.md")
 	if root := app.ctrl.Tree().Root(); host.palette.filesRoot != root {
 		t.Fatalf("quick open root = %q, want %q", host.palette.filesRoot, root)
+	}
+}
+
+func TestPrefsLiveUpdateAppliesThemeAndTypography(t *testing.T) {
+	app, host, tester := mountRenderedApp(t, 900, 640, nil)
+	prefs := app.ensurePrefs()
+	tester.SetReduceMotion(true)
+	next := app.ctrl.Config()
+	next.Appearance = settings.AppearanceDark
+	next.LightTheme = theme.IDCatppuccinLatte
+	next.DarkTheme = theme.IDCatppuccinMocha
+	next.FontSize = 21
+	next.LineHeight = 1.9
+	next.MaxContentWidth = 860
+	beforeLayout := host.layoutRev.Peek()
+	app.applySettings(next)
+	tester.Frame()
+	if got := app.ctrl.Config(); got != next {
+		t.Fatalf("settings were not persisted: %+v", got)
+	}
+	if got := app.ctrl.Typography(); got.FontSize != 21 || got.LineHeight != 1.9 || got.MaxContentWidth != 860 {
+		t.Fatalf("typography did not update live: %+v", got)
+	}
+	app.mu.Lock()
+	activeID, lightID, darkID := app.theme.ID, app.pair.Light.ID, app.pair.Dark.ID
+	app.mu.Unlock()
+	if activeID != theme.IDCatppuccinMocha || lightID != theme.IDCatppuccinLatte || darkID != theme.IDCatppuccinMocha {
+		t.Fatalf("live theme ids active=%s light=%s dark=%s", activeID, lightID, darkID)
+	}
+	if app.rt.CodeFont == "" || app.rt.Padding[0] == 0 {
+		t.Fatal("richtext theme was not rebuilt from typography")
+	}
+	if host.layoutRev.Peek() <= beforeLayout {
+		t.Fatal("settings change did not bump window layout")
+	}
+	if prefs.cfg.Peek() != next {
+		t.Fatal("preferences controls were not synchronized")
+	}
+	data, err := os.ReadFile(app.ctrl.store.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(theme.IDCatppuccinMocha)) {
+		t.Fatalf("settings.json did not persist the dark theme: %s", data)
+	}
+}
+
+func TestPrefsViewTabsReactive(t *testing.T) {
+	app := NewApp(testController(t), AppOptions{ForceLight: true})
+	t.Cleanup(func() { app.Close() })
+	prefs := app.ensurePrefs()
+	cfg := app.ctrl.Config()
+	cfg.Appearance = settings.AppearanceLight
+	if err := app.ctrl.UpdateSettings(cfg); err != nil {
+		t.Fatal(err)
+	}
+	prefs.cfg.Set(cfg)
+	tester := ui.NewTester(app.prefsView, prefsWidth, prefsHeight)
+	assertCleanGraph(t, tester)
+
+	for _, key := range []i18n.Key{i18n.SettingsAppearance, i18n.SettingsTypography,
+		i18n.SettingsImagesExport, i18n.SettingsShortcuts, i18n.SettingsGeneral} {
+		if err := tester.Click(i18n.T(i18n.LangEN, key)); err != nil {
+			t.Fatal(err)
+		}
+		tester.Frame()
+		assertCleanGraph(t, tester)
+	}
+	if prefs.tab.Peek() != 0 {
+		t.Fatalf("preferences tab = %d, want General", prefs.tab.Peek())
+	}
+
+	want := !app.ctrl.Config().AutoSave
+	for i := 0; i < 2; i++ {
+		if err := tester.Click(i18n.T(i18n.LangEN, i18n.SettingsAutoSave)); err != nil {
+			t.Fatal(err)
+		}
+		tester.Frame()
+		if got := app.ctrl.Config().AutoSave; got != want {
+			t.Fatalf("Auto Save = %v, want %v", got, want)
+		}
+		if got := prefs.cfg.Peek().AutoSave; got != want {
+			t.Fatalf("preferences signal Auto Save = %v, want %v", got, want)
+		}
+		assertCleanGraph(t, tester)
+		want = !want
+	}
+}
+
+func TestTypographyResolvesFontPreset(t *testing.T) {
+	cfg := settings.DefaultSettings()
+	if got := typography(cfg).FontFamily; got != theme.DefaultTypography().FontFamily {
+		t.Fatalf("sans family = %q, want %q", got, theme.DefaultTypography().FontFamily)
+	}
+	cfg.FontPreset = settings.FontSerif
+	if got := typography(cfg).FontFamily; got != "New York, Georgia, serif" {
+		t.Fatalf("serif family = %q", got)
+	}
+	cfg.FontPreset, cfg.CustomFontFamily = settings.FontCustom, ""
+	if got := typography(cfg).FontFamily; got != theme.DefaultTypography().FontFamily {
+		t.Fatalf("blank custom family = %q, want sans fallback", got)
+	}
+	cfg.CustomFontFamily = "Iowan Old Style"
+	if got := typography(cfg).FontFamily; got != cfg.CustomFontFamily {
+		t.Fatalf("custom family = %q, want %q", got, cfg.CustomFontFamily)
+	}
+}
+
+func TestWordStatsPopoverToggleAndMetrics(t *testing.T) {
+	app, host, tester := mountRenderedApp(t, 900, 640, nil)
+	win := app.ctrl.App().ActiveWindow()
+	md := host.activeDoc(win)
+	if md == nil || md.Doc == nil {
+		t.Fatal("word stats fixture has no document")
+	}
+	const source = "你好 hello\nworld\n"
+	if err := md.Doc.ReplaceSource(0, len(md.Doc.Source()), source); err != nil {
+		t.Fatal(err)
+	}
+	host.bump(host.metaRev)
+	tester.Frame()
+	badge := wordBadgeText(i18n.LangEN, source)
+	if err := tester.Click(badge); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !host.statsOpen.Peek() {
+		t.Fatal("word badge did not open the statistics card")
+	}
+	for _, text := range []string{
+		i18n.T(i18n.LangEN, i18n.StatsTitle), i18n.T(i18n.LangEN, i18n.StatsCJK),
+		i18n.T(i18n.LangEN, i18n.StatsEnglish), i18n.T(i18n.LangEN, i18n.StatsCharacters),
+		i18n.T(i18n.LangEN, i18n.StatsLines), i18n.T(i18n.LangEN, i18n.StatsLineEnding), "LF",
+	} {
+		if !tester.HasText(text) {
+			t.Errorf("statistics card lacks %q", text)
+		}
+	}
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.StatsEditSource)); err != nil {
+		t.Fatal(err)
+	}
+	leaf := win.ActiveTab().FocusedLeaf()
+	if leaf == nil || leaf.Mode != shell.PaneSource {
+		t.Fatal("statistics card source toggle did not switch the active pane")
+	}
+	tester.Key(0, ui.KeyEscape)
+	if host.statsOpen.Peek() {
+		t.Fatal("Escape did not close the statistics card")
+	}
+	tester.Click(badge)
+	tester.ClickAt(ui.Point{X: 300, Y: 300})
+	if host.statsOpen.Peek() {
+		t.Fatal("outside press did not close the statistics card")
+	}
+}
+
+func TestRailHoverBreadcrumbAndJump(t *testing.T) {
+	app, host, tester := mountRenderedApp(t, 900, 640, func(t *testing.T, controller *Controller) {
+		openTestFolder(t, controller, "sample.md")
+		controller.SetSidebarVisible(controller.App().ActiveWindowID(), false)
+	})
+	tester.Frame()
+	win := app.ctrl.App().ActiveWindow()
+	md := host.activeDoc(win)
+	if md == nil || md.Doc == nil {
+		t.Fatal("rail fixture has no document")
+	}
+	headings := md.Doc.Outline()
+	if len(headings) < 3 || host.railH <= 0 {
+		t.Fatalf("rail fixture headings=%d height=%v", len(headings), host.railH)
+	}
+	ticks := railTicks(headings, md.Doc.Source(), host.railH,
+		activeHeading(headings, md.Doc.Source(), md.Doc.SourceSelection().Caret.Offset))
+	index := 1
+	if got := railTickWidth(ticks[index].width, index, index); got <= ticks[index].width {
+		t.Fatalf("hovered tick width %v is not widened from %v", got, ticks[index].width)
+	}
+	rect, ok := tester.Find(i18n.T(i18n.LangEN, i18n.SidebarOutline))
+	if !ok {
+		t.Fatal("tick rail is not laid out")
+	}
+	point := ui.Point{X: rect.X + 12, Y: rect.Y + ticks[index].y + 1}
+	tester.MoveTo(point)
+	tester.Frame()
+	if host.railHover.Peek() != index {
+		t.Fatalf("rail hover index = %d, want %d (point %v rect %v height %v tick %v)",
+			host.railHover.Peek(), index, point, rect, host.railH, ticks[index])
+	}
+	crumb := railBreadcrumb(headings, index)
+	if !tester.HasText(crumb) {
+		t.Fatalf("rail card does not show breadcrumb %q", crumb)
+	}
+	tester.ClickAt(point)
+	if got := md.Doc.SourceSelection().Caret.Offset; got != headings[index].SourceStart {
+		t.Fatalf("rail jump caret = %d, want %d", got, headings[index].SourceStart)
+	}
+}
+
+func TestSidebarContextMenuFileOps(t *testing.T) {
+	var tree *workspace.Tree
+	var root, trash string
+	app, host, tester := mountRenderedApp(t, 900, 640, func(t *testing.T, controller *Controller) {
+		root, trash = t.TempDir(), filepath.Join(t.TempDir(), "trash")
+		if err := os.WriteFile(filepath.Join(root, "notes.md"), []byte("# Notes\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, "drafts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "drafts", "inside.md"), []byte("# Inside\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var err error
+		tree, err = workspace.NewTreeWithOptions(root, workspace.TreeOptions{TrashDir: trash})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tree.Expand(""); err != nil {
+			t.Fatal(err)
+		}
+		controller.mu.Lock()
+		controller.tree = tree
+		controller.mu.Unlock()
+		if err := controller.OpenPath(filepath.Join(root, "drafts", "inside.md")); err != nil {
+			t.Fatal(err)
+		}
+		win := controller.App().ActiveWindow()
+		win.Sidebar.Visible, win.Sidebar.Panel = true, shell.SidebarFiles
+		controller.Touch()
+	})
+	tester.Frame()
+	menu := func() {
+		t.Helper()
+		if err := tester.RightClick("notes.md"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	menu()
+	for _, key := range []i18n.Key{i18n.SidebarNewFile, i18n.SidebarNewFolder, i18n.SidebarRename,
+		i18n.SidebarDelete, i18n.SidebarCopyRelativePath, i18n.SidebarCopyAbsolutePath,
+		i18n.SidebarCopyMarkdownPath, i18n.SidebarReveal} {
+		if !tester.HasText(i18n.T(i18n.LangEN, key)) {
+			t.Errorf("tree context menu lacks %q", i18n.T(i18n.LangEN, key))
+		}
+	}
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SidebarCopyRelativePath)); err != nil {
+		t.Fatal(err)
+	}
+	if got := tester.Clipboard(); got != "notes.md" {
+		t.Fatalf("relative path clipboard = %q", got)
+	}
+	menu()
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SidebarCopyAbsolutePath)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tester.Clipboard(), filepath.Join(tree.Root(), "notes.md"); got != want {
+		t.Fatalf("absolute path clipboard = %q, want %q", got, want)
+	}
+	menu()
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SidebarCopyMarkdownPath)); err != nil {
+		t.Fatal(err)
+	}
+	if got := tester.Clipboard(); got != "[notes](<notes.md>)" {
+		t.Fatalf("markdown path clipboard = %q", got)
+	}
+	menu()
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SidebarNewFile)); err != nil {
+		t.Fatal(err)
+	}
+	created := filepath.Join(root, "Untitled.md")
+	if _, err := os.Stat(created); err != nil {
+		t.Fatalf("New File did not create %s: %v", created, err)
+	}
+	host.cancelTreeRename()
+	menu()
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SidebarNewFolder)); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(root, "New Folder")); err != nil || !info.IsDir() {
+		t.Fatalf("New Folder did not create a folder: %v", err)
+	}
+	host.cancelTreeRename()
+	menu()
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SidebarRename)); err != nil {
+		t.Fatal(err)
+	}
+	if host.treeRenameRel.Peek() != "notes.md" {
+		t.Fatalf("inline rename target = %q", host.treeRenameRel.Peek())
+	}
+	host.treeRename.Set("renamed.md")
+	host.commitTreeRename()
+	tester.Frame()
+	if _, err := os.Stat(filepath.Join(root, "renamed.md")); err != nil {
+		t.Fatalf("inline rename did not move notes.md: %v", err)
+	}
+	host.beginTreeRename(tree.Node("renamed.md"))
+	host.treeRename.Set("../escape.md")
+	host.commitTreeRename()
+	if _, err := os.Stat(filepath.Join(root, "renamed.md")); err != nil {
+		t.Fatalf("invalid rename moved the source: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(root), "escape.md")); !os.IsNotExist(err) {
+		t.Fatalf("invalid rename escaped the workspace: %v", err)
+	}
+	oldKey := filepath.Join(tree.Root(), "drafts", "inside.md")
+	if app.ctrl.Document(oldKey) == nil {
+		t.Fatal("folder fixture document is not open")
+	}
+	tester.RightClick("drafts")
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SidebarRename)); err != nil {
+		t.Fatal(err)
+	}
+	host.treeRename.Set("archive")
+	host.commitTreeRename()
+	tester.Frame()
+	newKey := filepath.Join(tree.Root(), "archive", "inside.md")
+	if _, err := os.Stat(newKey); err != nil {
+		t.Fatalf("folder rename did not move inside.md: %v", err)
+	}
+	if app.ctrl.Document(oldKey) != nil || app.ctrl.Document(newKey) == nil {
+		t.Fatal("folder rename did not migrate the open document")
+	}
+	if got := app.ctrl.ActiveKey(); got != newKey {
+		t.Fatalf("active document key after folder rename = %q, want %q", got, newKey)
+	}
+	canceled := false
+	app.ctrl.mu.Lock()
+	app.ctrl.watches[newKey] = func() { canceled = true }
+	app.ctrl.mu.Unlock()
+	tester.RightClick("archive")
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SidebarDelete)); err != nil {
+		t.Fatal(err)
+	}
+	if !canceled {
+		t.Fatal("folder delete left the open document watcher running")
+	}
+	if md := app.ctrl.Document(newKey); md == nil || !md.ExternallyDeleted() {
+		t.Fatal("folder delete did not mark the open document externally deleted")
+	}
+	if got := app.ctrl.Notice(); got != i18n.StatusDeleted {
+		t.Fatalf("folder delete notice = %q, want %q", got, i18n.StatusDeleted)
+	}
+	if err := tester.RightClick("renamed.md"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SidebarDelete)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "renamed.md")); !os.IsNotExist(err) {
+		t.Fatalf("Move to Trash left the source behind: %v", err)
+	}
+	entries, err := os.ReadDir(trash)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("Move to Trash did not use the isolated trash: %v %v", entries, err)
+	}
+	wantRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if host.ctrl.Tree() != tree || app.ctrl.Tree().Root() != wantRoot {
+		t.Fatal("tree context menu did not reuse the active workspace")
 	}
 }

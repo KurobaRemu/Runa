@@ -1,4 +1,5 @@
 package uiapp
+
 import (
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/keymap"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 )
+
 func (h *windowHost) sidebar(win *shell.WindowState) {
 	ui.Column().Style(style.Width(h.sidebarW), style.Height(style.Fill), style.Shrink(0),
 		style.Background(h.sidebarColor()), style.BorderWidth(0, 1, 0, 0),
@@ -71,15 +73,19 @@ func (h *windowHost) fileTree(win *shell.WindowState) {
 		return
 	}
 	active := h.docFor(win)
-	ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(1), style.Padding(0, 2, 0, 2)).Children(func() {
-			if root := tree.Node(""); root != nil {
-				ui.Text(strings.ToUpper(root.Name)).Style(style.FontSize(10.5), style.NoWrap(true),
-					style.Padding(8, 6, 4, 6), style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
-			}
-			for _, child := range tree.Entries("") {
-				h.treeRow(tree, child, 0, active)
-			}
+	ui.Box().Style(style.Width(style.Fill), style.Grow(1)).PopoverMenu(func(m *ui.Menu) {
+		h.treeMenu(m, tree, nil)
+	}).Children(func() {
+		ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(1), style.Padding(0, 2, 0, 2)).Children(func() {
+				if root := tree.Node(""); root != nil {
+					ui.Text(strings.ToUpper(root.Name)).Style(style.FontSize(10.5), style.NoWrap(true),
+						style.Padding(8, 6, 4, 6), style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
+				}
+				for _, child := range tree.Entries("") {
+					h.treeRow(tree, child, 0, active)
+				}
+			})
 		})
 	})
 }
@@ -101,6 +107,12 @@ func (h *windowHost) fileTreeEmpty() {
 		})
 		ui.Text(keymap.Default().FormatCommand(keymap.CmdOpenFolder)).Style(style.FontSize(11),
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
+		tour := i18n.T(lang, i18n.EmptyTour)
+		ui.ButtonBase().Label(tour).KeepFocus().OnClick(h.openTour).Style(style.Height(24), style.Padding(0, 10, 0, 10),
+			style.Radius(h.metrics.RadiusInner), style.Background(style.Transparent),
+			style.Hover(style.Background(style.Palette.SurfaceHover))).Children(func() {
+			ui.Text(tour).Style(style.FontSize(11.5), style.TextColor(func() style.Color { return h.pal.Get().Accent }))
+		})
 	})
 }
 func (h *windowHost) treeRow(tree *workspace.Tree, node *workspace.Node, depth int, md *shell.ManagedDoc) {
@@ -116,6 +128,7 @@ func (h *windowHost) treeRow(tree *workspace.Tree, node *workspace.Node, depth i
 		style.Padding(0, 6, 0, float32(6+depth*14)))
 	if active { row.Style(style.Background(func() style.Color { return h.pal.Get().StateSelected }))
 	} else { row.Style(style.Hover(style.Background(style.Palette.SurfaceHover))) }
+	row.PopoverMenu(func(m *ui.Menu) { h.treeMenu(m, tree, node) })
 	row.Children(func() {
 		if node.IsDir {
 			icon := iconRight
@@ -130,19 +143,23 @@ func (h *windowHost) treeRow(tree *workspace.Tree, node *workspace.Node, depth i
 			ui.Box().Style(style.Width(9), style.Shrink(0))
 			ui.Icon(iconDoc).Style(style.Width(14), style.Height(14), style.Shrink(0),
 				style.TextColor(func() style.Color {
-					if active {
-						return h.pal.Get().Accent
-		}
+					if active { return h.pal.Get().Accent }
 					return h.pal.Get().TextMuted
 				}))
 		}
-		ui.Text(node.Name).Style(style.FontSize(12.5), style.SingleLine(true), style.Grow(1),
-			style.TextColor(func() style.Color {
-				if active || node.IsDir {
-					return h.pal.Get().Text
-				}
-				return h.pal.Get().TextSecondary
-			}))
+		ui.Dynamic(func() {
+			if h.treeRenameRel.Get() == node.RelPath {
+				h.treeRenameField()
+				return
+			}
+			ui.Text(node.Name).Style(style.FontSize(12.5), style.SingleLine(true), style.Grow(1),
+				style.TextColor(func() style.Color {
+					if active || node.IsDir {
+						return h.pal.Get().Text
+					}
+					return h.pal.Get().TextSecondary
+				}))
+		})
 		if node.Status == workspace.GitModified {
 			ui.Box().Style(style.Width(5), style.Height(5), style.Radius(2.5), style.Shrink(0),
 				style.Background(func() style.Color { return h.pal.Get().GitModified }))

@@ -60,9 +60,12 @@ func (a *App) ServeDebug(addr string) error {
 // geometry, so VM QA can assert the top bar clears the traffic lights.
 func (a *App) debugState() map[string]any {
 	state := a.ctrl.debugState()
+	state["prefsOpen"] = a.preferencesOpen()
+	state["statsOpen"] = false
 	state["palette"] = emptyPaletteDebug()
 	state["findBar"] = emptyFindDebug()
 	if host := a.activeHost(); host != nil {
+		state["statsOpen"] = host.statsOpen.Peek()
 		state["palette"] = host.paletteDebug()
 		state["findBar"] = host.findBarDebug()
 		var bar ui.TitleBar

@@ -1,16 +1,9 @@
 package uiapp
+
 import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
-	"sync"
-	"time"
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/search"
 	"github.com/KurobaRemu/Runa/internal/settings"
@@ -19,11 +12,21 @@ import (
 	"github.com/KurobaRemu/Runa/internal/workspace"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui/richtext"
+	"io"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
 )
+
 const (
 	hotExitDelay = 500 * time.Millisecond
 	noticeTTL    = 1800 * time.Millisecond
 )
+
 type Options struct{ StateDir string; Language i18n.Lang; Watch bool }
 type observer struct{ cancel, refresh func() }
 type Controller struct {
@@ -53,6 +56,7 @@ type Controller struct {
 	lastErr     error
 	recent      []string
 }
+
 func NewController(opts Options) (*Controller, error) {
 	store := settings.NewStore(opts.StateDir)
 	cfg, cfgErr := store.Load()
@@ -94,7 +98,14 @@ func NewController(opts Options) (*Controller, error) {
 func typography(cfg settings.Settings) theme.Typography {
 	t := theme.DefaultTypography()
 	t.FontPreset = string(cfg.FontPreset)
-	if cfg.CustomFontFamily != "" { t.FontFamily = cfg.CustomFontFamily }
+	switch cfg.FontPreset {
+	case settings.FontSerif:
+		t.FontFamily = "New York, Georgia, serif"
+	case settings.FontCustom:
+		if strings.TrimSpace(cfg.CustomFontFamily) != "" {
+			t.FontFamily = cfg.CustomFontFamily
+		}
+	}
 	t.CodeFont, t.FontSize = cfg.CodeFont, float32(cfg.FontSize)
 	t.LineHeight, t.MaxContentWidth = float32(cfg.LineHeight), float32(cfg.MaxContentWidth)
 	return t
@@ -129,6 +140,7 @@ func (c *Controller) Config() settings.Settings { c.mu.Lock(); defer c.mu.Unlock
 func (c *Controller) Language() i18n.Lang { c.mu.Lock(); defer c.mu.Unlock(); return i18n.Resolve(c.lang) }
 func (c *Controller) Typography() theme.Typography { c.mu.Lock(); defer c.mu.Unlock(); return c.typography }
 func (c *Controller) Touch() { c.changed() }
+
 // Tree returns the workspace tree, safe to call while OpenFolder is loading
 // another folder on a background goroutine.
 func (c *Controller) Tree() *workspace.Tree {
@@ -186,6 +198,7 @@ func (c *Controller) SubscribeLayout(fn func()) func() {
 	c.mu.Lock(); id := c.nextSub; c.nextSub++; c.layouts[id] = fn; c.mu.Unlock()
 	return func() { c.mu.Lock(); delete(c.layouts, id); c.mu.Unlock() }
 }
+
 // SubscribeGit tells fn when the workspace's git status changed.
 func (c *Controller) SubscribeGit(fn func()) func() {
 	c.mu.Lock(); id := c.nextSub; c.nextSub++; c.gitSubs[id] = fn; c.mu.Unlock()
@@ -202,6 +215,7 @@ func (c *Controller) emit(subs map[int]func()) {
 	c.mu.Unlock(); for _, fn := range fns { fn() }
 }
 func (c *Controller) SetPostUI(fn func(string, func())) { c.mu.Lock(); c.postUI = fn; c.mu.Unlock() }
+
 // Persist schedules a Hot Exit session write without rebuilding any window.
 func (c *Controller) Persist() { c.schedule() }
 func (c *Controller) ActiveTab() *shell.TabState {
@@ -355,6 +369,7 @@ func (c *Controller) SplitDual() {
 	tab := win.ActiveTab()
 	_, _ = c.app.SplitSameDocDualMode(win.ID, tab.ID, tab.FocusedPaneID); c.Prune(); c.changed()
 }
+
 // ToggleSourceMode flips the focused pane between WYSIWYG and Source in place.
 func (c *Controller) ToggleSourceMode() {
 	win := c.app.ActiveWindow()
@@ -390,6 +405,7 @@ func (c *Controller) SetSidebarVisible(winID string, visible bool) {
 		c.mu.Lock(); win.Sidebar.Visible = visible; c.mu.Unlock(); c.changed()
 	}
 }
+
 // SetSidebarWidth persists a drag-resized sidebar width without rebuilding.
 func (c *Controller) SetSidebarWidth(winID string, width float32) {
 	if win := c.app.Window(winID); win != nil {
@@ -464,6 +480,7 @@ func (c *Controller) SaveActiveAs(path string) error {
 	c.Prune(); c.changed()
 	return nil
 }
+
 // RenameSavedFile renames an open file on disk atomically in its own folder,
 // appends .md when the new name has no extension, and migrates the pool,
 // watcher and source observer to the new key.
@@ -514,6 +531,64 @@ func (c *Controller) migrateKey(old, newKey string) {
 	_ = c.drafts.Delete(old); _ = c.drafts.Delete(newKey)
 	if observed { _ = c.BindSource(newKey, obs.refresh) }
 	c.watchPath(newKey)
+}
+
+// migrateTreeRename keeps every open document under a renamed folder linked
+// to its moved path.
+func (c *Controller) migrateTreeRename(oldPath, newPath string) {
+	for _, oldKey := range c.openKeys() {
+		if !pathAtOrUnder(oldKey, oldPath) {
+			continue
+		}
+		rel, err := filepath.Rel(oldPath, oldKey)
+		if err != nil {
+			c.recordErr(err)
+			continue
+		}
+		newKey, err := c.app.RenameDocument(oldKey, filepath.Join(newPath, rel))
+		if err != nil {
+			c.recordErr(err)
+			continue
+		}
+		c.migrateKey(oldKey, newKey)
+	}
+	c.Prune()
+	c.changed()
+}
+
+// markTreeDeleted preserves open documents taken out with a folder. Their
+// watchers stop so a queued filesystem event cannot replace the delete toast.
+func (c *Controller) markTreeDeleted(deletedPath string) {
+	var cancels []context.CancelFunc
+	marked := false
+	for _, key := range c.openKeys() {
+		if !pathAtOrUnder(key, deletedPath) {
+			continue
+		}
+		if c.Document(key) != nil {
+			if err := c.app.DocumentPool().MarkExternallyDeleted(key); err == nil {
+				marked = true
+			}
+		}
+		c.mu.Lock()
+		cancel := c.watches[key]
+		delete(c.watches, key)
+		c.mu.Unlock()
+		if cancel != nil {
+			cancels = append(cancels, cancel)
+		}
+	}
+	for _, cancel := range cancels {
+		cancel()
+	}
+	if marked {
+		c.changed()
+	}
+}
+
+func pathAtOrUnder(path, root string) bool {
+	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 func (c *Controller) RenameActiveTab(name string) error {
 	win := c.app.ActiveWindow()

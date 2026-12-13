@@ -1,16 +1,19 @@
 package uiapp
+
 import (
 	"fmt"
-	"strings"
-	"unicode"
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/shell"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/richtext"
+	"strings"
+	"unicode"
 )
+
 const paneHeaderHeight float32 = 26
+
 func (h *windowHost) workspace(win *shell.WindowState, tab *shell.TabState) {
 	if tab == nil || tab.Root == nil { ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)); return }
 	h.split(win, tab, tab.Root)
@@ -65,7 +68,7 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 				ed = ui.Untrack(func() ui.Element {
 					return richtext.EditorBase(md.Doc, richtext.EditorOptions{
 						Label: i18n.T(lang, i18n.SettingsTypography), Placeholder: i18n.T(lang, i18n.EmptyPlaceholder),
-						Font: ui.Font{Size: typ.FontSize, Lang: string(lang)}, Theme: h.rt,
+						Font: ui.Font{Family: typ.FontFamily, Size: typ.FontSize, Lang: string(lang)}, Theme: h.rt,
 						Typewriter: h.typewriter.Peek(), FocusMode: h.focus.Peek(), FocusDimColor: style.LightDark(h.pair.Light.Palette.Canvas, h.pair.Dark.Palette.Canvas),
 						NoScrollbar: true, Spans: h.spans,
 						Finder: h.finderFor(leaf.DocKey, md.Doc),
@@ -112,10 +115,14 @@ func (h *windowHost) spans(_ int, ps richtext.ParagraphStyle, spans []ui.Span) [
 }
 func (h *windowHost) wordBadge(source string) {
 	text := wordBadgeText(h.ctrl.Language(), source)
-	ui.Row().Style(style.Position(style.Absolute), style.Right(16), style.Bottom(10), style.Height(26),
+	ui.ButtonBase().Label(text).Tooltip(i18n.T(h.ctrl.Language(), i18n.StatsTitle)).KeepFocus().OnClick(func() {
+		next := !h.statsOpen.Peek(); h.statsOpen.Set(next)
+		if !next { h.focusActiveEditor() }
+	}).Style(style.Position(style.Absolute), style.Right(16), style.Bottom(10), style.Height(26),
 		style.Padding(0, 10, 0, 10), style.Radius(999), style.Align(style.Center),
 		style.Background(func() style.Color { return h.pal.Get().WordBadgeBg }), style.BorderWidth(1),
-		style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle })).PassThrough(true).Children(func() {
+		style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle }),
+		style.Hover(style.Background(style.Palette.SurfaceHover))).Children(func() {
 		ui.Text(text).Style(style.FontSize(11.5), style.FontFeatures("tnum"),
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }), style.NoWrap(true))
 	})

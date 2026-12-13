@@ -1,4 +1,5 @@
 package uiapp
+
 import (
 	"fmt"
 	"github.com/KurobaRemu/Runa/internal/i18n"
@@ -16,7 +17,9 @@ import (
 	"sync/atomic"
 	"time"
 )
+
 var appName = "Runa"
+
 type AppOptions struct {
 	CaptureProxy          bool
 	CaptureDir            string
@@ -27,16 +30,22 @@ type App struct {
 	hosts             map[string]*windowHost
 	ctrl              *Controller
 	win               *mygo.Window
+	prefsWin          *mygo.Window
+	prefsState        *prefsState
+	prefsCtx          *ui.Context
 	metrics           theme.Metrics
 	pair              theme.Pair
 	theme             theme.Theme
 	rt                *richtext.Theme
 	pal               *ui.Signal[theme.Palette]
 	typewriter, focus *ui.Signal[bool]
+	cliOpen           *ui.Signal[bool]
+	cliTitle          *ui.Signal[string]
+	cliBody           *ui.Signal[string]
 	tr                *theme.Transition
 	trStart           time.Time
 	trDone            chan struct{}
-	flipped, capture bool
+	flipped, capture  bool
 	captureDir        string
 	exitAfter         bool
 	frames            atomic.Int64
@@ -54,6 +63,12 @@ type windowHost struct {
 	rename, renameKey  *ui.Signal[string]
 	sidebarW           *ui.Signal[float32]
 	scrolled           *ui.Signal[bool]
+	statsOpen          *ui.Signal[bool]
+	railHover          *ui.Signal[int]
+	railY              *ui.Signal[float32]
+	railH              float32
+	treeRenameRel      *ui.Signal[string]
+	treeRename         *ui.Signal[string]
 	editors            map[string]ui.Element
 	palette            paletteState
 	findBar            findBarState
@@ -62,6 +77,7 @@ type windowHost struct {
 	finders            map[string]finderSlot
 	debugMu            sync.Mutex
 }
+
 func NewApp(ctrl *Controller, opts AppOptions) *App {
 	cfg := ctrl.Config()
 	pair := pairFor(cfg)
@@ -73,6 +89,7 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 	}
 	a := &App{ctrl: ctrl, hosts: map[string]*windowHost{}, metrics: theme.DefaultMetrics(), pair: pair, theme: initial,
 		pal: ui.NewSignal(initial.Palette), typewriter: ui.NewSignal(cfg.TypewriterMode), focus: ui.NewSignal(cfg.FocusMode),
+		cliOpen: ui.NewSignal(false), cliTitle: ui.NewSignal(""), cliBody: ui.NewSignal(""),
 		capture: opts.CaptureProxy, captureDir: opts.CaptureDir, exitAfter: opts.ExitAfter}
 	a.rt = initial.ToRichtextTheme(ctrl.Typography())
 	a.subs = append(a.subs, ctrl.Subscribe(a.bumpMeta), ctrl.SubscribeLayout(a.bumpLayout), ctrl.SubscribeGit(a.bumpGit))
@@ -80,8 +97,10 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 	return a
 }
 func pairFor(cfg settings.Settings) theme.Pair {
-	for _, pair := range theme.Pairs() { if pair.Light.ID == cfg.LightTheme || pair.Dark.ID == cfg.DarkTheme { return pair } }
-	return theme.DefaultPair()
+	pair := theme.DefaultPair()
+	if light, ok := theme.ByID(cfg.LightTheme); ok { pair.Light = light }
+	if dark, ok := theme.ByID(cfg.DarkTheme); ok { pair.Dark = dark }
+	return pair
 }
 func (a *App) hostsList() []*windowHost {
 	a.mu.Lock()
@@ -119,6 +138,8 @@ func (a *App) newHost(id string) *windowHost {
 	host := &windowHost{App: a, id: id, layoutRev: ui.NewSignal(0), metaRev: ui.NewSignal(0),
 		gitRev: ui.NewSignal(0), renaming: ui.NewSignal(false), rename: ui.NewSignal(""), renameKey: ui.NewSignal(""),
 		sidebarW: ui.NewSignal(width), scrolled: ui.NewSignal(false), editors: map[string]ui.Element{},
+		statsOpen: ui.NewSignal(false), railHover: ui.NewSignal(-1), railY: ui.NewSignal(float32(0)),
+		treeRenameRel: ui.NewSignal(""), treeRename: ui.NewSignal(""),
 		palette: newPaletteState(), findBar: newFindBarState(), finders: map[string]finderSlot{}}
 	host.paletteOpen, host.findOpen = host.palette.open, host.findBar.open
 	host.publishPalette()
@@ -262,6 +283,7 @@ func (h *windowHost) topBar(win *shell.WindowState) {
 		h.topActions(win)
 	})
 }
+
 // titleBarHeight follows the system title bar as it changes with full screen
 // and macOS releases, with the spec height as the headless fallback.
 func (h *windowHost) titleBarHeight() func() float32 {
@@ -525,9 +547,13 @@ func (h *windowHost) workspaceZ(win *shell.WindowState) {
 			if md != nil && md.Doc != nil { source = md.Doc.Source() }
 			h.wordBadge(source)
 		})
+		ui.Dynamic(func() {
+			if h.statsOpen.Get() { h.statsScrim(); h.statsCard(win) }
+		})
 		ui.Dynamic(func() { _ = h.metaRev.Get(); h.toast() })
 		ui.Dynamic(func() { if h.palette.open.Get() { h.paletteOverlay() } })
 		ui.Dynamic(func() { if h.findBar.open.Get() { h.findOverlay() } })
+		ui.Dynamic(func() { if h.cliOpen.Get() { h.cliOverlay() } })
 	})
 }
 func (h *windowHost) postUI(fn func()) {
@@ -536,7 +562,8 @@ func (h *windowHost) postUI(fn func()) {
 	fn()
 }
 func (h *windowHost) overlayOpen() bool {
-	return h.renaming.Peek() || h.paletteOpen.Peek() || h.findOpen.Peek()
+	return h.renaming.Peek() || h.paletteOpen.Peek() || h.findOpen.Peek() || h.statsOpen.Peek() || h.cliOpen.Peek() ||
+		h.treeRenameRel.Peek() != ""
 }
 func (h *windowHost) focusActiveEditor() {
 	win := h.ctrl.App().Window(h.id)
@@ -545,28 +572,6 @@ func (h *windowHost) focusActiveEditor() {
 	if leaf := win.ActiveTab().FocusedLeaf(); leaf != nil {
 		if ed, ok := h.editors[leaf.PaneID]; ok { ed.Focus() }
 	}
-}
-func (h *windowHost) rail(win *shell.WindowState) {
-	if win == nil || win.Sidebar.Visible || !h.ctrl.Config().MarginTickRail { return }
-	ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0),
-		style.Width(h.metrics.OutlineRailInset+24)).PassThrough(true).DrawOver(func(p *ui.Painter, r ui.Rect) {
-		md := h.activeDoc(win)
-		if md == nil || md.Doc == nil {
-			return
-		}
-		headings := md.Doc.Outline()
-		if !railVisible(false, len(headings)) {
-			return
-		}
-		active := activeHeading(headings, md.Doc.Source(), md.Doc.SourceSelection().Caret.Offset)
-		for _, tick := range railTicks(headings, md.Doc.Source(), r.H, active) {
-			c := h.pal.Get().TextMuted.Alpha(0.45)
-			if tick.active {
-				c = h.pal.Get().Accent
-			}
-			p.Fill(ui.Rect{X: h.metrics.OutlineRailInset, Y: r.Y + tick.y, W: tick.width, H: railTickHeight}, c, 1)
-		}
-	})
 }
 func (a *App) toggleTheme() {
 	target := a.pair.Dark
@@ -636,6 +641,7 @@ func (a *App) onFrame(f ui.Frame) bool {
 func (a *App) applyTheme(t theme.Theme) {
 	a.mu.Lock()
 	a.theme = t
+	prefsCtx := a.prefsCtx
 	a.mu.Unlock()
 	a.pal.Set(t.Palette)
 	*a.rt = *t.ToRichtextTheme(a.ctrl.Typography())
@@ -644,6 +650,7 @@ func (a *App) applyTheme(t theme.Theme) {
 		if host.ctx != nil { host.ctx.SetTheme(t.ToUITheme()) }
 		if host.win != nil { _ = host.win.SetVibrancyTint(cssColor(t.Palette.SidebarTint)) }
 	}
+	if prefsCtx != nil { prefsCtx.SetTheme(t.ToUITheme()) }
 	a.bumpMeta()
 }
 func (a *App) WaitTransition() <-chan struct{} {
@@ -655,6 +662,11 @@ func (a *App) WaitTransition() <-chan struct{} {
 func (a *App) Controller() *Controller { return a.ctrl }
 func (a *App) Focus() { if host := a.activeHost(); host != nil && host.win != nil { host.win.Focus() } }
 func (a *App) Close() {
+	a.mu.Lock()
+	prefs := a.prefsWin
+	a.prefsWin, a.prefsCtx = nil, nil
+	a.mu.Unlock()
+	if prefs != nil { prefs.Close() }
 	for _, host := range a.hostsList() { host.cancelPaletteSearch(); host.closeFinders() }
 	for _, sub := range a.subs {
 		sub()
@@ -664,16 +676,13 @@ func (a *App) Close() {
 }
 func (a *App) buildMenu() *mygo.Menu {
 	zh := a.ctrl.Language() == i18n.LangZH
-	prefs, _ := keymap.Default().Command(keymap.CmdPreferences)
-	prefsLabel := prefs.Title
-	if zh {
-		prefsLabel = prefs.TitleZH
-	}
+	installLabel := i18n.T(a.ctrl.Language(), i18n.InstallCLI)
 	menus := []*mygo.MenuItem{{Label: appName, Submenu: []*mygo.MenuItem{
 		{Role: mygo.RoleAbout}, mygo.Separator(),
-		{Role: mygo.RoleServices}, mygo.Separator(),
-		{ID: string(keymap.CmdPreferences), Label: prefsLabel, Disabled: true},
+		a.menuCommand(keymap.CmdPreferences, zh), mygo.Separator(),
+		{Label: installLabel, Click: func(*mygo.MenuItem, *mygo.Window) { a.installCLI() }},
 		mygo.Separator(),
+		{Role: mygo.RoleServices}, mygo.Separator(),
 		{Role: mygo.RoleHide}, {Role: mygo.RoleHideOthers}, {Role: mygo.RoleUnhide},
 		mygo.Separator(),
 		{Role: mygo.RoleQuit},
@@ -696,7 +705,7 @@ func (a *App) buildMenu() *mygo.Menu {
 			if item.Separator {
 				items = append(items, mygo.Separator())
 				continue
-		}
+			}
 			items = append(items, a.menuCommand(item.Command, zh))
 			if item.Command == keymap.CmdZoomIn {
 				items = append(items, a.menuAlternate(keymap.CmdZoomIn, "CmdOrCtrl+Plus"),
@@ -711,6 +720,9 @@ func (a *App) buildMenu() *mygo.Menu {
 		}
 		menus = append(menus, &mygo.MenuItem{Label: title, Submenu: items})
 	}
+	menus = append(menus, &mygo.MenuItem{Label: i18n.T(a.ctrl.Language(), i18n.MenuHelp),
+		Submenu: []*mygo.MenuItem{{Label: i18n.T(a.ctrl.Language(), i18n.EmptyTour),
+			Click: func(*mygo.MenuItem, *mygo.Window) { a.openTour() }}}})
 	return mygo.NewMenu(menus)
 }
 func (a *App) menuCommand(id keymap.CommandID, zh bool) *mygo.MenuItem {
@@ -718,9 +730,6 @@ func (a *App) menuCommand(id keymap.CommandID, zh bool) *mygo.MenuItem {
 	label := cmd.Title
 	if zh {
 		label = cmd.TitleZH
-	}
-	if deferredMenuItem(id) {
-		return &mygo.MenuItem{ID: string(id), Label: label, Disabled: true}
 	}
 	return &mygo.MenuItem{ID: string(id), Label: label, Accelerator: accelerator(id),
 		Click: func(*mygo.MenuItem, *mygo.Window) { a.command(id) }}
@@ -734,13 +743,6 @@ func (a *App) menuAlternate(id keymap.CommandID, acc string) *mygo.MenuItem {
 	return &mygo.MenuItem{Label: label, Accelerator: acc, Hidden: true,
 		Click: func(*mygo.MenuItem, *mygo.Window) { a.command(id) }}
 }
-func deferredMenuItem(id keymap.CommandID) bool {
-	switch id {
-	case keymap.CmdPreferences:
-		return true
-	}
-	return false
-}
 func accelerator(id keymap.CommandID) string {
 	text := strings.NewReplacer("⌘", "CmdOrCtrl+", "⌃", "Ctrl+", "⌥", "Alt+", "⇧", "Shift+").
 		Replace(keymap.Default().FormatCommand(id))
@@ -750,11 +752,7 @@ func accelerator(id keymap.CommandID) string {
 func (a *App) command(id keymap.CommandID) {
 	switch id {
 	case keymap.CmdNewTab:
-		if a.activeHost() == nil {
-			_, _ = a.ctrl.NewWindow()
-		} else {
-			_, _ = a.ctrl.NewTab()
-		}
+		if a.activeHost() == nil { _, _ = a.ctrl.NewWindow() } else { _, _ = a.ctrl.NewTab() }
 		a.syncWindows()
 	case keymap.CmdNewWindow:
 		_, _ = a.ctrl.NewWindow()
@@ -762,8 +760,7 @@ func (a *App) command(id keymap.CommandID) {
 	case keymap.CmdMoveTabToNewWindow:
 		if host := a.activeHost(); host != nil {
 			if win := a.ctrl.App().Window(host.id); win != nil && win.ActiveTab() != nil {
-				_, _ = a.ctrl.MoveTabToNewWindow(host.id, win.ActiveTab().ID)
-				a.syncWindows()
+				_, _ = a.ctrl.MoveTabToNewWindow(host.id, win.ActiveTab().ID); a.syncWindows()
 			}
 		}
 	case keymap.CmdMergeAllWindows:
@@ -816,12 +813,15 @@ func (a *App) command(id keymap.CommandID) {
 	case keymap.CmdZoomIn: a.zoom(1)
 	case keymap.CmdZoomOut: a.zoom(-1)
 	case keymap.CmdZoomReset: a.zoom(0)
+	case keymap.CmdPreferences:
+		a.openPreferences()
 	}
 }
 func (a *App) zoom(direction int) {
 	cfg := a.ctrl.Config()
 	if direction == 1 { cfg.FontSize = min(cfg.FontSize+1, 24) } else if direction == -1 { cfg.FontSize = max(cfg.FontSize-1, 12) } else { cfg.FontSize = 16 }
 	_ = a.ctrl.UpdateSettings(cfg)
+	a.syncPrefs()
 	*a.rt = *a.theme.ToRichtextTheme(a.ctrl.Typography())
 	a.refreshSourceSessions()
 	a.bumpLayout()
