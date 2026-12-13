@@ -210,6 +210,13 @@ func (a *AppState) ReorderTab(winID, tabID string, index int) error {
 	if win == nil {
 		return fmt.Errorf("%w: %s", ErrWindowNotFound, winID)
 	}
+	_, err := a.reorderTabLocked(win, tabID, index)
+	return err
+}
+
+// reorderTabLocked moves tabID to index, a position in the window after the
+// tab is taken out, clamped to the window's range.
+func (a *AppState) reorderTabLocked(win *WindowState, tabID string, index int) (*TabState, error) {
 	from := -1
 	for i, tab := range win.Tabs {
 		if tab.ID == tabID {
@@ -218,10 +225,7 @@ func (a *AppState) ReorderTab(winID, tabID string, index int) error {
 		}
 	}
 	if from < 0 {
-		return fmt.Errorf("%w: %s", ErrTabNotFound, tabID)
-	}
-	if len(win.Tabs) == 0 {
-		return nil
+		return nil, fmt.Errorf("%w: %s", ErrTabNotFound, tabID)
 	}
 	index = max(0, min(index, len(win.Tabs)-1))
 	tab := win.Tabs[from]
@@ -229,7 +233,91 @@ func (a *AppState) ReorderTab(winID, tabID string, index int) error {
 	win.Tabs = append(win.Tabs, nil)
 	copy(win.Tabs[index+1:], win.Tabs[index:])
 	win.Tabs[index] = tab
-	return nil
+	return tab, nil
+}
+
+// MoveTabToWindow moves a tab to an insertion slot of another window, or
+// reorders it within its own. index is the slot in the destination list
+// before the tab is taken out (0..len(Tabs)), as a drop between two tabs
+// names it: dropping on the right half of a tab names the slot after it, so
+// moving rightward subtracts one before the clamped reorder. The tab keeps
+// its split tree and its pooled document, including unsaved state and undo
+// history. A source window left without tabs closes and its reopen stack
+// moves to the app.
+func (a *AppState) MoveTabToWindow(srcWinID, tabID, dstWinID string, index int) (*WindowState, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	src := a.windowLocked(srcWinID)
+	if src == nil {
+		return nil, fmt.Errorf("%w: %s", ErrWindowNotFound, srcWinID)
+	}
+	if srcWinID == dstWinID {
+		from := -1
+		for i, tab := range src.Tabs {
+			if tab.ID == tabID {
+				from = i
+				break
+			}
+		}
+		if from < 0 {
+			return nil, fmt.Errorf("%w: %s", ErrTabNotFound, tabID)
+		}
+		slot := max(0, min(index, len(src.Tabs)))
+		target := slot
+		if from < slot {
+			target--
+		}
+		if _, err := a.reorderTabLocked(src, tabID, target); err != nil {
+			return nil, err
+		}
+		return src, nil
+	}
+	dst := a.windowLocked(dstWinID)
+	if dst == nil {
+		return nil, fmt.Errorf("%w: %s", ErrWindowNotFound, dstWinID)
+	}
+	from := -1
+	for i, tab := range src.Tabs {
+		if tab.ID == tabID {
+			from = i
+			break
+		}
+	}
+	if from < 0 {
+		return nil, fmt.Errorf("%w: %s", ErrTabNotFound, tabID)
+	}
+	tab := src.Tabs[from]
+	wasActive := src.ActiveTabID == tab.ID
+	previousActiveWindow := a.activeWindowID
+	dstActive := dst.ActiveTabID
+	slot := max(0, min(index, len(dst.Tabs)))
+
+	src.Tabs = append(src.Tabs[:from], src.Tabs[from+1:]...)
+	dst.Tabs = append(dst.Tabs, nil)
+	copy(dst.Tabs[slot+1:], dst.Tabs[slot:])
+	dst.Tabs[slot] = tab
+	dst.ActiveTabID = tab.ID
+	a.activeWindowID = dst.ID
+	if err := a.activateTabLocked(dst, tab); err != nil {
+		dst.Tabs = append(dst.Tabs[:slot], dst.Tabs[slot+1:]...)
+		dst.ActiveTabID = dstActive
+		src.Tabs = append(src.Tabs, nil)
+		copy(src.Tabs[from+1:], src.Tabs[from:])
+		src.Tabs[from] = tab
+		a.activeWindowID = previousActiveWindow
+		return nil, err
+	}
+	if len(src.Tabs) == 0 {
+		a.orphanReopen = append(a.orphanReopen, src.ReopenStack...)
+		src.ReopenStack = nil
+		a.removeWindowLocked(src.ID)
+	} else if wasActive {
+		next := src.Tabs[min(from, len(src.Tabs)-1)]
+		if err := a.activateTabLocked(src, next); err != nil {
+			return dst, err
+		}
+	}
+	return dst, nil
 }
 
 // CloseTab closes a tab and pushes it onto the window's ⌘⇧T stack. Closing

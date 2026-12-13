@@ -170,6 +170,169 @@ func TestSplitTreeMoveAndMergeWindows(t *testing.T) {
 	}
 }
 
+func tabIDs(win *WindowState) []string {
+	ids := make([]string, 0, len(win.Tabs))
+	for _, tab := range win.Tabs {
+		ids = append(ids, tab.ID)
+	}
+	return ids
+}
+
+func TestMoveTabToWindowSameWindowSlots(t *testing.T) {
+	cases := []struct {
+		name  string
+		tab   string
+		index int
+		want  []int
+	}{
+		{name: "left half of a rightward tab inserts before it", tab: "a", index: 1, want: []int{0, 1, 2}},
+		{name: "right half of a rightward tab inserts after it", tab: "a", index: 2, want: []int{1, 0, 2}},
+		{name: "moving leftward uses the slot as is", tab: "c", index: 0, want: []int{2, 0, 1}},
+		{name: "the trailing slot appends", tab: "a", index: 3, want: []int{1, 2, 0}},
+		{name: "a slot past the end clamps", tab: "a", index: 99, want: []int{1, 2, 0}},
+		{name: "a negative slot clamps", tab: "c", index: -5, want: []int{2, 0, 1}},
+		{name: "the left half of itself stays", tab: "b", index: 1, want: []int{0, 1, 2}},
+		{name: "the right half of itself stays", tab: "b", index: 2, want: []int{0, 1, 2}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := testApp(t)
+			win := app.NewWindow()
+			tabs := make([]*TabState, 3)
+			for i, key := range []string{"a", "b", "c"} {
+				tab, err := app.NewTab(win.ID, key)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tabs[i] = tab
+			}
+			moved, err := app.MoveTabToWindow(win.ID, tabs[map[string]int{"a": 0, "b": 1, "c": 2}[tc.tab]].ID, win.ID, tc.index)
+			if err != nil {
+				t.Fatalf("MoveTabToWindow: %v", err)
+			}
+			if moved == nil || moved.ID != win.ID {
+				t.Fatalf("moved window = %+v, want %s", moved, win.ID)
+			}
+			got := tabIDs(win)
+			for i, want := range tc.want {
+				if got[i] != tabs[want].ID {
+					t.Fatalf("order = %v at %d, want tab %c there", got, i, "abc"[want])
+				}
+			}
+		})
+	}
+}
+
+func TestMoveTabToWindowCrossWindowPreservesTab(t *testing.T) {
+	app := testApp(t)
+	src := app.NewWindow()
+	stale, err := app.NewTab(src.ID, "src-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tab, err := app.NewTab(src.ID, "src-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane := tab.FocusedPaneID
+	if _, err := app.SplitPane(src.ID, tab.ID, pane, SplitHorizontal, "src-b-source", PaneSource); err != nil {
+		t.Fatal(err)
+	}
+	doc := app.DocumentPool().Get("src-b")
+	if doc == nil {
+		t.Fatal("source document not pooled")
+	}
+	original := doc.Doc.Source()
+	if err := doc.Doc.ReplaceSource(0, len(original), "edited\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.DocumentPool().SetDirty("src-b", true); err != nil {
+		t.Fatal(err)
+	}
+	dst := app.NewWindow()
+	first, err := app.NewTab(dst.ID, "dst-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := app.NewTab(dst.ID, "dst-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	panes := tab.Root.PaneIDs()
+	moved, err := app.MoveTabToWindow(src.ID, tab.ID, dst.ID, 1)
+	if err != nil {
+		t.Fatalf("MoveTabToWindow: %v", err)
+	}
+	if moved == nil || moved.ID != dst.ID {
+		t.Fatalf("moved window = %+v, want %s", moved, dst.ID)
+	}
+	got := tabIDs(dst)
+	want := []string{first.ID, tab.ID, last.ID}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("destination order = %v, want %v", got, want)
+		}
+	}
+	if dst.ActiveTabID != tab.ID || app.ActiveWindowID() != dst.ID {
+		t.Fatalf("active tab/window = %s/%s, want %s/%s", dst.ActiveTabID, app.ActiveWindowID(), tab.ID, dst.ID)
+	}
+	if src.ActiveTabID != stale.ID {
+		t.Fatalf("source active tab = %s, want %s", src.ActiveTabID, stale.ID)
+	}
+	if !tab.Root.IsBranch() || len(tab.Root.PaneIDs()) != 2 {
+		t.Fatalf("split tree changed: %+v", tab.Root)
+	}
+	for i, paneID := range panes {
+		if tab.Root.PaneIDs()[i] != paneID {
+			t.Fatalf("panes = %v, want %v", tab.Root.PaneIDs(), panes)
+		}
+	}
+	again := app.DocumentPool().Get("src-b")
+	if again == nil || again != doc {
+		t.Fatal("moving the tab replaced its pooled document")
+	}
+	if !again.Dirty() || again.Doc.Source() != "edited\n" || !again.Doc.CanUndo() {
+		t.Fatalf("document state lost: dirty=%v source=%q undo=%v", again.Dirty(), again.Doc.Source(), again.Doc.CanUndo())
+	}
+	again.Doc.Undo()
+	if again.Doc.Source() != original {
+		t.Fatalf("undo after move = %q, want %q", again.Doc.Source(), original)
+	}
+}
+
+func TestMoveTabToWindowClosesEmptySourceAndKeepsReopenStack(t *testing.T) {
+	app := testApp(t)
+	src := app.NewWindow()
+	remaining, err := app.NewTab(src.ID, "remaining")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed, err := app.NewTab(src.ID, "closed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.CloseTab(src.ID, closed.ID); err != nil {
+		t.Fatal(err)
+	}
+	dst := app.NewWindow()
+	if _, err := app.NewTab(dst.ID, "destination"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.MoveTabToWindow(src.ID, remaining.ID, dst.ID, 99); err != nil {
+		t.Fatalf("MoveTabToWindow: %v", err)
+	}
+	if len(app.Windows()) != 1 || app.Window(src.ID) != nil {
+		t.Fatalf("source window survived: %d windows", len(app.Windows()))
+	}
+	reopened, err := app.ReopenClosedTab(dst.ID)
+	if err != nil {
+		t.Fatalf("ReopenClosedTab: %v", err)
+	}
+	if reopened.ID != closed.ID {
+		t.Fatalf("reopened %s, want %s", reopened.ID, closed.ID)
+	}
+}
+
 func TestSplitTreeRenameUpdatesPaneKeys(t *testing.T) {
 	dir := t.TempDir()
 	oldPath := filepath.Join(dir, "old.md")

@@ -475,6 +475,26 @@ func (c *Controller) MoveTabToNewWindow(winID, tabID string) (*shell.WindowState
 	c.Prune(); c.changed(); return dst, err
 }
 
+// ReorderTab moves a tab to a position in its window after the tab is taken
+// out, clamped to the window's range, and keeps the Hot Exit session fresh.
+func (c *Controller) ReorderTab(winID, tabID string, index int) error {
+	c.mu.Lock()
+	err := c.app.ReorderTab(winID, tabID, index)
+	c.mu.Unlock()
+	if err == nil { c.changed() }
+	return err
+}
+
+// MoveTabToWindow moves a tab to an insertion slot of a window, or reorders
+// it within its own, preserving its split tree, document and undo history.
+func (c *Controller) MoveTabToWindow(srcWinID, tabID, dstWinID string, index int) (*shell.WindowState, error) {
+	c.mu.Lock()
+	dst, err := c.app.MoveTabToWindow(srcWinID, tabID, dstWinID, index)
+	c.mu.Unlock()
+	if err == nil && dst != nil { if tab := dst.ActiveTab(); tab != nil && !tab.Hydrated { c.restoreTab(tab) } }
+	c.Prune(); c.changed(); return dst, err
+}
+
 func (c *Controller) MergeAllWindows() (*shell.WindowState, error) {
 	dst, err := c.app.MergeAllWindows()
 	if err == nil && dst != nil { if tab := dst.ActiveTab(); tab != nil && !tab.Hydrated { c.restoreTab(tab) } }

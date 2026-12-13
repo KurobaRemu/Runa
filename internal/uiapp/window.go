@@ -9,6 +9,7 @@ import (
 	"github.com/KurobaRemu/Runa/internal/theme"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
 	"path/filepath"
@@ -30,6 +31,7 @@ type AppOptions struct {
 type App struct {
 	mu                sync.Mutex
 	hosts             map[string]*windowHost
+	pendingPos        map[string]mygo.Point
 	ctrl              *Controller
 	win               *mygo.Window
 	prefsWin          *mygo.Window
@@ -74,6 +76,9 @@ type windowHost struct {
 	railH              float32
 	treeRenameRel      *ui.Signal[string]
 	treeRename         *ui.Signal[string]
+	dropInsertIdx      *ui.Signal[int]
+	draggingTab        *ui.Signal[string]
+	fallbackDropPoint  ui.Point
 	editors            map[string]ui.Element
 	sourceEditors      map[string]bool
 	palette            paletteState
@@ -88,19 +93,25 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 	cfg := ctrl.Config()
 	pair := pairFor(cfg)
 	dark := cfg.Appearance == settings.AppearanceDark
-	if opts.ForceLight { dark = false } else if cfg.Appearance == settings.AppearanceSystem { dark = mygo.Theme.IsDark() }
+	if opts.ForceLight {
+		dark = false
+	} else if cfg.Appearance == settings.AppearanceSystem {
+		dark = mygo.Theme.IsDark()
+	}
 	initial := pair.Light
 	if dark {
 		initial = pair.Dark
 	}
-	a := &App{ctrl: ctrl, hosts: map[string]*windowHost{}, metrics: theme.DefaultMetrics(), pair: pair, theme: initial,
+	a := &App{ctrl: ctrl, hosts: map[string]*windowHost{}, pendingPos: map[string]mygo.Point{}, metrics: theme.DefaultMetrics(), pair: pair, theme: initial,
 		pal: ui.NewSignal(initial.Palette), typewriter: ui.NewSignal(cfg.TypewriterMode), focus: ui.NewSignal(cfg.FocusMode),
 		cliOpen: ui.NewSignal(false), cliTitle: ui.NewSignal(""), cliBody: ui.NewSignal(""),
 		capture: opts.CaptureProxy, captureDir: opts.CaptureDir, exitAfter: opts.ExitAfter}
 	a.exports = newExportService(a)
 	a.rt = initial.ToRichtextTheme(ctrl.Typography())
 	checker := opts.SpellChecker
-	if checker == nil { checker = systemSpellChecker{} }
+	if checker == nil {
+		checker = systemSpellChecker{}
+	}
 	a.spelling = newSpellingService(checker, cfg.SpellCheck, cfg.GrammarCheck, a.updateFor, a.spellingMarksChanged)
 	a.subs = append(a.subs, ctrl.Subscribe(a.bumpMeta), ctrl.SubscribeLayout(a.bumpLayout), ctrl.SubscribeGit(a.bumpGit))
 	ctrl.SetPostUI(a.updateFor)
@@ -110,8 +121,12 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 
 func pairFor(cfg settings.Settings) theme.Pair {
 	pair := theme.DefaultPair()
-	if light, ok := theme.ByID(cfg.LightTheme); ok { pair.Light = light }
-	if dark, ok := theme.ByID(cfg.DarkTheme); ok { pair.Dark = dark }
+	if light, ok := theme.ByID(cfg.LightTheme); ok {
+		pair.Light = light
+	}
+	if dark, ok := theme.ByID(cfg.DarkTheme); ok {
+		pair.Dark = dark
+	}
 	return pair
 }
 
@@ -121,25 +136,38 @@ func (a *App) hostsList() []*windowHost {
 	hosts := make([]*windowHost, 0, len(a.hosts))
 	for _, host := range a.hosts {
 		hosts = append(hosts, host)
-}
+	}
 	return hosts
 }
 
 func (h *windowHost) bump(sig *ui.Signal[int]) {
 	run := func() {
-		if sig == h.layoutRev { h.reconcileFind() }
+		if sig == h.layoutRev {
+			h.reconcileFind()
+		}
 		sig.Set(sig.Peek() + 1)
 	}
-	if h.win != nil { h.win.Update(run); return }
+	if h.win != nil {
+		h.win.Update(run)
+		return
+	}
 	run()
 }
 
 func (a *App) bumpLayout() {
-	if a.spelling != nil { a.pruneSpelling() }
-	for _, host := range a.hostsList() { host.bump(host.layoutRev) }
+	if a.spelling != nil {
+		a.pruneSpelling()
+	}
+	for _, host := range a.hostsList() {
+		host.bump(host.layoutRev)
+	}
 }
 
-func (a *App) bumpMeta() { for _, host := range a.hostsList() { host.bump(host.metaRev) } }
+func (a *App) bumpMeta() {
+	for _, host := range a.hostsList() {
+		host.bump(host.metaRev)
+	}
+}
 
 func (a *App) bumpGit() {
 	for _, host := range a.hostsList() {
@@ -150,7 +178,9 @@ func (a *App) bumpGit() {
 func (a *App) newHost(id string) *windowHost {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if host := a.hosts[id]; host != nil { return host }
+	if host := a.hosts[id]; host != nil {
+		return host
+	}
 	width := a.metrics.SidebarDefaultW
 	if win := a.ctrl.App().Window(id); win != nil && win.Sidebar.Width > 0 {
 		width = win.Sidebar.Width
@@ -160,8 +190,9 @@ func (a *App) newHost(id string) *windowHost {
 		gitRev: ui.NewSignal(0), renaming: ui.NewSignal(false), rename: ui.NewSignal(""), renameKey: ui.NewSignal(""),
 		sidebarW: ui.NewSignal(width), scrolled: ui.NewSignal(false), editors: map[string]ui.Element{},
 		sourceEditors: map[string]bool{},
-		statsOpen: ui.NewSignal(false), railHover: ui.NewSignal(-1), railY: ui.NewSignal(float32(0)),
+		statsOpen:     ui.NewSignal(false), railHover: ui.NewSignal(-1), railY: ui.NewSignal(float32(0)),
 		treeRenameRel: ui.NewSignal(""), treeRename: ui.NewSignal(""),
+		dropInsertIdx: ui.NewSignal(-1), draggingTab: ui.NewSignal(""),
 		palette: newPaletteState(), findBar: newFindBarState(), finders: map[string]finderSlot{}}
 	host.paletteOpen, host.findOpen = host.palette.open, host.findBar.open
 	host.publishPalette()
@@ -172,12 +203,17 @@ func (a *App) newHost(id string) *windowHost {
 
 func (a *App) openHost(id string) *windowHost {
 	host := a.newHost(id)
-	if host.win != nil || a.ctrl.App().Window(id) == nil { return host }
+	if host.win != nil || a.ctrl.App().Window(id) == nil {
+		return host
+	}
 	win := mygo.NewWindow(mygo.WindowOptions{Title: appName, Width: 1200, Height: 800,
 		MinWidth: 720, MinHeight: 480, TitleBarStyle: mygo.TitleBarHidden,
 		TrafficLightPosition: &mygo.Point{X: 16, Y: 14},
-		TitleBarHeight: int(a.metrics.TitleBarHeight), Transparent: true,
+		TitleBarHeight:       int(a.metrics.TitleBarHeight), Transparent: true,
 		Vibrancy: mygo.VibrancySidebar, VibrancyTint: cssColor(a.theme.Palette.SidebarTint), Content: ui.View(host.view)})
+	if pos, ok := a.takePendingWindowPos(id); ok {
+		win.SetPosition(pos.X, pos.Y)
+	}
 	win.OnClose(func(*mygo.CloseEvent) { _ = a.ctrl.Flush() })
 	win.OnClosed(func() { a.windowClosed(id) })
 	win.OnFocus(func() { _ = a.ctrl.App().SetActiveWindow(id) })
@@ -196,9 +232,14 @@ func (a *App) windowClosed(id string) {
 	a.mu.Lock()
 	host := a.hosts[id]
 	delete(a.hosts, id)
-	if host != nil && a.win == host.win { a.win = nil }
+	if host != nil && a.win == host.win {
+		a.win = nil
+	}
 	a.mu.Unlock()
-	if host != nil { host.cancelPaletteSearch(); host.closeFinders() }
+	if host != nil {
+		host.cancelPaletteSearch()
+		host.closeFinders()
+	}
 	_ = a.ctrl.CloseWindow(id)
 }
 
@@ -216,19 +257,61 @@ func (a *App) syncWindows() {
 			delete(a.hosts, id)
 		}
 	}
-	if host := a.hosts[a.ctrl.App().ActiveWindowID()]; host != nil { a.win = host.win }
+	if host := a.hosts[a.ctrl.App().ActiveWindowID()]; host != nil {
+		a.win = host.win
+	}
 	a.mu.Unlock()
-	for _, host := range stale { if host.win != nil { host.win.Close() } }
+	for _, host := range stale {
+		if host.win != nil {
+			host.win.Close()
+		}
+	}
+}
+
+// syncWindowsNative syncs native windows only when this app has one. A
+// headless test host has frames and state but no window to open or close.
+func (a *App) syncWindowsNative() {
+	for _, host := range a.hostsList() {
+		if host.win != nil {
+			a.syncWindows()
+			return
+		}
+	}
+}
+
+func (a *App) hostFor(id string) *windowHost {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.hosts[id]
+}
+
+func (a *App) setPendingWindowPos(id string, pos mygo.Point) {
+	a.mu.Lock()
+	if a.pendingPos == nil {
+		a.pendingPos = map[string]mygo.Point{}
+	}
+	a.pendingPos[id] = pos
+	a.mu.Unlock()
+}
+
+func (a *App) takePendingWindowPos(id string) (mygo.Point, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	pos, ok := a.pendingPos[id]
+	delete(a.pendingPos, id)
+	return pos, ok
 }
 
 func (a *App) activeHost() *windowHost {
 	id := a.ctrl.App().ActiveWindowID()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if host := a.hosts[id]; host != nil { return host }
+	if host := a.hosts[id]; host != nil {
+		return host
+	}
 	for _, host := range a.hosts {
 		return host
-}
+	}
 	return nil
 }
 
@@ -269,7 +352,9 @@ func (a *App) Show() {
 }
 
 func (a *App) EnsureWindow() {
-	if len(a.ctrl.Snapshot()) == 0 { _, _ = a.ctrl.NewWindow() }
+	if len(a.ctrl.Snapshot()) == 0 {
+		_, _ = a.ctrl.NewWindow()
+	}
 	a.syncWindows()
 }
 
@@ -302,7 +387,9 @@ func (h *windowHost) view() {
 	})
 }
 
-func (a *App) canvasColor() func() style.Color { return func() style.Color { return a.pal.Get().Canvas } }
+func (a *App) canvasColor() func() style.Color {
+	return func() style.Color { return a.pal.Get().Canvas }
+}
 
 func (a *App) sidebarColor() func() style.Color {
 	return func() style.Color {
@@ -315,7 +402,9 @@ func (a *App) sidebarColor() func() style.Color {
 }
 
 func (a *App) docFor(win *shell.WindowState) *shell.ManagedDoc {
-	if win == nil || win.ActiveTab() == nil || win.ActiveTab().FocusedLeaf() == nil { return nil }
+	if win == nil || win.ActiveTab() == nil || win.ActiveTab().FocusedLeaf() == nil {
+		return nil
+	}
 	return a.ctrl.Document(win.ActiveTab().FocusedLeaf().DocKey)
 }
 
@@ -323,16 +412,26 @@ func (h *windowHost) activeDoc(win *shell.WindowState) *shell.ManagedDoc { retur
 
 func (h *windowHost) topBar(win *shell.WindowState) {
 	tabs := len(win.Tabs) > 1 || !h.ctrl.Config().HideSingleTabBar
-	ui.ZStack().Style(style.Width(style.Fill), style.Height(h.titleBarHeight()), style.Shrink(0),
+	var pills []ui.Element
+	bar := ui.ZStack().Style(style.Width(style.Fill), style.Height(h.titleBarHeight()), style.Shrink(0),
 		style.BorderWidth(0, 0, 1, 0), style.BorderColor(func() style.Color {
 			if h.scrolled.Get() {
 				return h.pal.Get().BorderSubtle
 			}
 			return style.Transparent
 		})).
-		DragWindow().Children(func() {
-		if tabs { h.tabStrip(win) } else { h.singleTitle(win) }
-		if !win.Sidebar.Visible { h.collapsedChrome() }
+		DragWindow()
+	slotAt := func(at ui.Point) int { return tabDropSlotAt(pills, len(win.Tabs), at) }
+	h.tabDrop(bar, slotAt, func() int { return slotAt(h.dataDropPoint()) })
+	bar.Children(func() {
+		if tabs {
+			h.tabStrip(win, &pills)
+		} else {
+			h.singleTitle(win)
+		}
+		if !win.Sidebar.Visible {
+			h.collapsedChrome()
+		}
 		h.topActions(win)
 	})
 }
@@ -384,8 +483,11 @@ func (h *windowHost) singleTitle(win *shell.WindowState) {
 	}
 	md, title := h.activeDoc(win), h.ctrl.Title(win.ActiveTab())
 	deleted := md != nil && md.ExternallyDeleted()
-	ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0),
-		style.Justify(style.Center), style.Align(style.Center)).Children(func() {
+	row := ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0),
+		style.Justify(style.Center), style.Align(style.Center))
+	appendAtEnd := func(ui.Point) int { return len(win.Tabs) }
+	h.tabDrop(row, appendAtEnd, func() int { return len(win.Tabs) })
+	row.Children(func() {
 		btn := ui.ButtonBase().Label(title).KeepFocus().Style(style.Height(26), style.Padding(0, 8, 0, 8), style.Radius(h.metrics.RadiusInner),
 			style.Align(style.Center), style.Gap(6))
 		btn.OnPointer(func(ev ui.PointerEvent) {
@@ -409,28 +511,30 @@ func (h *windowHost) singleTitle(win *shell.WindowState) {
 						style.Background(func() style.Color { return h.pal.Get().Accent.Alpha(0.78) }))
 				}
 			})
+			h.tabInsertLine(len(win.Tabs), false)
 		})
 	})
 }
 
-func (h *windowHost) tabStrip(win *shell.WindowState) {
+func (h *windowHost) tabStrip(win *shell.WindowState, pills *[]ui.Element) {
 	left := func() float32 { return 10 }
 	if !win.Sidebar.Visible {
 		left = h.chromeLeft(10+26+8, 10+26+8)
 	}
-	ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0),
-		style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.NoShrink(true)).Children(func() {
+	strip := ui.ScrollView().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0),
+		style.Direction(style.Horizontal), style.Overflow(style.ScrollX), style.NoShrink(true))
+	strip.Children(func() {
 		ui.Row().Style(style.Height(style.Fill), style.Align(style.Center), style.Gap(4), style.NoShrink(true),
 			style.PaddingTop(0), style.PaddingBottom(0), style.PaddingRight(104), style.PaddingLeft(left)).Children(func() {
-			for _, tab := range win.Tabs {
-				h.tabPill(win, tab, tab.ID == win.ActiveTabID)
+			for index, tab := range win.Tabs {
+				*pills = append(*pills, h.tabPill(win, tab, index, tab.ID == win.ActiveTabID))
 			}
-		h.iconButton(iconPlus, i18n.CommandNewTab, 13, 13, func() { _, _ = h.ctrl.NewTab() })
-	})
+			h.iconButton(iconPlus, i18n.CommandNewTab, 13, 13, func() { _, _ = h.ctrl.NewTab() })
+		})
 	})
 }
 
-func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, active bool) {
+func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, index int, active bool) ui.Element {
 	key := h.ctrl.firstKey(tab)
 	if leaf := tab.FocusedLeaf(); leaf != nil {
 		key = leaf.DocKey
@@ -439,17 +543,40 @@ func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, active
 	deleted := md != nil && md.ExternallyDeleted()
 	btn := ui.ButtonBase().Label(title).KeepFocus().Style(
 		style.Height(26), style.Padding(0, 8, 0, 8), style.Radius(h.metrics.RadiusInner),
-		style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(6), style.NoShrink(true))
-	if !active { btn.OnClick(func() { h.ctrl.ActivateTabIn(h.id, tab.ID) }) }
+		style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(6), style.NoShrink(true),
+		style.Opacity(func() float32 {
+			if h.draggingTab.Get() == tab.ID {
+				return 0.55
+			}
+			return 1
+		}))
+	if !active {
+		btn.OnClick(func() { h.ctrl.ActivateTabIn(h.id, tab.ID) })
+	}
 	if active {
 		btn.Style(style.Background(func() style.Color { return h.pal.Get().ActiveTabBg }), style.BorderWidth(1),
 			style.BorderColor(func() style.Color { return h.pal.Get().ActiveTabBorder }))
-	} else { btn.Style(style.Background(style.Transparent), style.Hover(style.Background(style.Palette.SurfaceHover))) }
+	} else {
+		btn.Style(style.Background(style.Transparent), style.Hover(style.Background(style.Palette.SurfaceHover)))
+	}
+	payload := tabDragPayload{SrcWinID: h.id, TabID: tab.ID, Title: title}
 	btn.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress && ev.Clicks >= 2 && active {
 			h.startTitleEdit(win, key, md)
 		}
-	}).Children(func() {
+	}).Drag(payload).
+		DragDataFrom(func() transfer.Data { return tabDragData(payload) }, h.tabDragOptions(payload)).
+		OnDragging(func(dragging bool) {
+			if dragging {
+				h.draggingTab.Set(tab.ID)
+			} else if h.draggingTab.Peek() == tab.ID {
+				h.draggingTab.Set("")
+			}
+		})
+	btn = h.tabDrop(btn,
+		func(at ui.Point) int { return tabInsertionSlot(btn.Bounds(), index, at) },
+		func() int { return tabInsertionSlot(btn.Bounds(), index, h.dataDropPoint()) })
+	btn.Children(func() {
 		ui.Dynamic(func() {
 			renaming, renameKey := h.renaming.Get(), h.renameKey.Get()
 			if active && renaming && renameKey == key {
@@ -460,7 +587,7 @@ func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, active
 				style.TextColor(func() style.Color {
 					if active {
 						return h.pal.Get().Text
-		}
+					}
 					return h.pal.Get().TextMuted
 				}),
 				style.FontWeight(func() style.Weight {
@@ -490,14 +617,21 @@ func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, active
 					}
 					return h.pal.Get().TextMuted
 				}))
+		})
+		h.tabInsertLine(index, true)
+		if index == len(win.Tabs)-1 {
+			h.tabInsertLine(index+1, false)
+		}
 	})
-	})
+	return btn
 }
 
-func (h *windowHost) closeTab(id string) { h.ctrl.CloseTabIn(h.id, id); h.syncWindows() }
+func (h *windowHost) closeTab(id string) { h.ctrl.CloseTabIn(h.id, id); h.syncWindowsNative() }
 
 func (h *windowHost) startTitleEdit(win *shell.WindowState, key string, md *shell.ManagedDoc) {
-	if h.renaming.Peek() { return }
+	if h.renaming.Peek() {
+		return
+	}
 	if md == nil || key == "" {
 		return
 	}
@@ -526,7 +660,11 @@ func (h *windowHost) renameField() {
 			return true
 		}
 		return false
-	}).OnFocus(func(focused bool) { if !focused { h.cancelRename() } })
+	}).OnFocus(func(focused bool) {
+		if !focused {
+			h.cancelRename()
+		}
+	})
 	input.AutoFocus().Style(style.Width(160), style.Height(22), style.FontSize(12.5), style.Padding(0, 6, 0, 6),
 		style.Radius(h.metrics.RadiusInner), style.Background(func() style.Color { return h.pal.Get().Surface }))
 }
@@ -560,8 +698,8 @@ func (h *windowHost) topActions(win *shell.WindowState) {
 				}
 			}
 		}
-	ui.Row().Style(style.Position(style.Absolute), style.Right(11), style.Top(0), style.Bottom(0),
-		style.Align(style.Center), style.Gap(2)).Children(func() {
+		ui.Row().Style(style.Position(style.Absolute), style.Right(11), style.Top(0), style.Bottom(0),
+			style.Align(style.Center), style.Gap(2)).Children(func() {
 			h.iconButtonSelected(iconSource, i18n.ToolbarSourceMode, 16, 13, source, h.ctrl.ToggleSourceMode)
 			h.iconButtonSelected(iconSplit, i18n.ToolbarSplitView, 14, 14, multi, h.ctrl.SplitDual)
 			icon := iconMoon
@@ -611,22 +749,45 @@ func (h *windowHost) workspaceZ(win *shell.WindowState) {
 			_ = h.metaRev.Get()
 			md := h.activeDoc(win)
 			source := ""
-			if md != nil && md.Doc != nil { source = md.Doc.Source() }
+			if md != nil && md.Doc != nil {
+				source = md.Doc.Source()
+			}
 			h.wordBadge(source)
 		})
 		ui.Dynamic(func() {
-			if h.statsOpen.Get() { h.statsScrim(); h.statsCard(win) }
+			if h.statsOpen.Get() {
+				h.statsScrim()
+				h.statsCard(win)
+			}
 		})
 		ui.Dynamic(func() { _ = h.metaRev.Get(); h.toast() })
-		ui.Dynamic(func() { if h.palette.open.Get() { h.paletteOverlay() } })
-		ui.Dynamic(func() { if h.findBar.open.Get() { h.findOverlay() } })
-		ui.Dynamic(func() { if h.cliOpen.Get() { h.cliOverlay() } })
+		ui.Dynamic(func() {
+			if h.palette.open.Get() {
+				h.paletteOverlay()
+			}
+		})
+		ui.Dynamic(func() {
+			if h.findBar.open.Get() {
+				h.findOverlay()
+			}
+		})
+		ui.Dynamic(func() {
+			if h.cliOpen.Get() {
+				h.cliOverlay()
+			}
+		})
 	})
 }
 
 func (h *windowHost) postUI(fn func()) {
-	if h.win != nil { h.win.Update(fn); return }
-	if h.ctx != nil { h.ctx.Post(fn); return }
+	if h.win != nil {
+		h.win.Update(fn)
+		return
+	}
+	if h.ctx != nil {
+		h.ctx.Post(fn)
+		return
+	}
 	fn()
 }
 
@@ -637,10 +798,16 @@ func (h *windowHost) overlayOpen() bool {
 
 func (h *windowHost) focusActiveEditor() {
 	win := h.ctrl.App().Window(h.id)
-	if win == nil { win = h.ctrl.App().ActiveWindow() }
-	if win == nil || win.ActiveTab() == nil { return }
+	if win == nil {
+		win = h.ctrl.App().ActiveWindow()
+	}
+	if win == nil || win.ActiveTab() == nil {
+		return
+	}
 	if leaf := win.ActiveTab().FocusedLeaf(); leaf != nil {
-		if ed, ok := h.editors[leaf.PaneID]; ok { ed.Focus() }
+		if ed, ok := h.editors[leaf.PaneID]; ok {
+			ed.Focus()
+		}
 	}
 }
 
@@ -648,17 +815,29 @@ func (a *App) toggleTheme() {
 	target := a.pair.Dark
 	if a.theme.Dark {
 		target = a.pair.Light
-}
+	}
 	a.startTransition(target)
 }
 
 func (a *App) startTransition(target theme.Theme) {
-	if a.theme.ID == target.ID { return }
+	if a.theme.ID == target.ID {
+		return
+	}
 	reduce := false
-	for _, host := range a.hostsList() { if host.ctx != nil && host.ctx.Preferences().ReduceMotion { reduce = true } }
+	for _, host := range a.hostsList() {
+		if host.ctx != nil && host.ctx.Preferences().ReduceMotion {
+			reduce = true
+		}
+	}
 	a.tr = theme.NewTransition(a.theme, target, reduce)
 	a.trStart, a.flipped = time.Time{}, false
-	if a.trDone != nil { select { case <-a.trDone: default: close(a.trDone) } }
+	if a.trDone != nil {
+		select {
+		case <-a.trDone:
+		default:
+			close(a.trDone)
+		}
+	}
 	a.trDone = make(chan struct{})
 	if reduce {
 		a.applyTheme(target)
@@ -666,7 +845,11 @@ func (a *App) startTransition(target theme.Theme) {
 		a.finishTransition()
 		return
 	}
-	for _, host := range a.hostsList() { if host.loop != nil { host.loop.Start() } }
+	for _, host := range a.hostsList() {
+		if host.loop != nil {
+			host.loop.Start()
+		}
+	}
 }
 
 func (a *App) setNativeTheme(target theme.Theme) {
@@ -674,25 +857,33 @@ func (a *App) setNativeTheme(target theme.Theme) {
 	for _, host := range a.hostsList() {
 		native = native || host.win != nil
 	}
-	if !native { return }
+	if !native {
+		return
+	}
 	if target.Dark {
 		mygo.Theme.SetSource(mygo.ThemeDark)
 		return
-}
+	}
 	mygo.Theme.SetSource(mygo.ThemeLight)
 }
 
 func (a *App) finishTransition() {
-	if a.tr == nil { return }
+	if a.tr == nil {
+		return
+	}
 	tr, done := a.tr, a.trDone
 	a.tr, a.trDone = nil, nil
 	a.applyTheme(tr.To)
 	a.setNativeTheme(tr.To)
-	for _, host := range a.hostsList() { if host.loop != nil && !a.capture { host.loop.Stop() } }
+	for _, host := range a.hostsList() {
+		if host.loop != nil && !a.capture {
+			host.loop.Stop()
+		}
+	}
 	a.bumpLayout()
 	if done != nil {
 		close(done)
-}
+	}
 }
 
 func (a *App) onFrame(f ui.Frame) bool {
@@ -700,13 +891,15 @@ func (a *App) onFrame(f ui.Frame) bool {
 	if a.tr == nil {
 		return a.capture
 	}
-	if a.trStart.IsZero() { a.trStart = f.Now }
+	if a.trStart.IsZero() {
+		a.trStart = f.Now
+	}
 	progress := min(float32(f.Now.Sub(a.trStart))/float32(theme.TransitionDuration), 1)
 	a.applyTheme(a.tr.Frame(f.Now.Sub(a.trStart)))
 	if !a.flipped && progress >= 0.5 {
 		a.flipped = true
 		a.setNativeTheme(a.tr.To)
-}
+	}
 	if progress >= 1 {
 		a.finishTransition()
 		return false
@@ -723,15 +916,23 @@ func (a *App) applyTheme(t theme.Theme) {
 	*a.rt = *t.ToRichtextTheme(a.ctrl.Typography())
 	a.refreshSourceSessions()
 	for _, host := range a.hostsList() {
-		if host.ctx != nil { host.ctx.SetTheme(t.ToUITheme()) }
-		if host.win != nil { _ = host.win.SetVibrancyTint(cssColor(t.Palette.SidebarTint)) }
+		if host.ctx != nil {
+			host.ctx.SetTheme(t.ToUITheme())
+		}
+		if host.win != nil {
+			_ = host.win.SetVibrancyTint(cssColor(t.Palette.SidebarTint))
+		}
 	}
-	if prefsCtx != nil { prefsCtx.SetTheme(t.ToUITheme()) }
+	if prefsCtx != nil {
+		prefsCtx.SetTheme(t.ToUITheme())
+	}
 	a.bumpMeta()
 }
 
 func (a *App) WaitTransition() <-chan struct{} {
-	if a.trDone != nil { return a.trDone }
+	if a.trDone != nil {
+		return a.trDone
+	}
 	done := make(chan struct{})
 	close(done)
 	return done
@@ -739,20 +940,31 @@ func (a *App) WaitTransition() <-chan struct{} {
 
 func (a *App) Controller() *Controller { return a.ctrl }
 
-func (a *App) Focus() { if host := a.activeHost(); host != nil && host.win != nil { host.win.Focus() } }
+func (a *App) Focus() {
+	if host := a.activeHost(); host != nil && host.win != nil {
+		host.win.Focus()
+	}
+}
 
 func (a *App) Close() {
 	a.mu.Lock()
 	prefs := a.prefsWin
 	a.prefsWin, a.prefsCtx = nil, nil
 	a.mu.Unlock()
-	if prefs != nil { prefs.Close() }
-	for _, host := range a.hostsList() { host.cancelPaletteSearch(); host.closeFinders() }
+	if prefs != nil {
+		prefs.Close()
+	}
+	for _, host := range a.hostsList() {
+		host.cancelPaletteSearch()
+		host.closeFinders()
+	}
 	for _, sub := range a.subs {
 		sub()
 	}
 	a.subs = nil
-	if a.spelling != nil { a.spelling.Close() }
+	if a.spelling != nil {
+		a.spelling.Close()
+	}
 	a.ctrl.SetRichChangeHook(nil)
 	_ = a.ctrl.Close()
 }
@@ -832,14 +1044,22 @@ func (a *App) menuAlternate(id keymap.CommandID, acc string) *mygo.MenuItem {
 func accelerator(id keymap.CommandID) string {
 	text := strings.NewReplacer("⌘", "CmdOrCtrl+", "⌃", "Ctrl+", "⌥", "Alt+", "⇧", "Shift+").
 		Replace(keymap.Default().FormatCommand(id))
-	if strings.HasSuffix(text, "++") { text = strings.TrimSuffix(text, "+") + "Plus" } else if strings.HasSuffix(text, "+") { text += "Plus" }
+	if strings.HasSuffix(text, "++") {
+		text = strings.TrimSuffix(text, "+") + "Plus"
+	} else if strings.HasSuffix(text, "+") {
+		text += "Plus"
+	}
 	return text
 }
 
 func (a *App) command(id keymap.CommandID) {
 	switch id {
 	case keymap.CmdNewTab:
-		if a.activeHost() == nil { _, _ = a.ctrl.NewWindow() } else { _, _ = a.ctrl.NewTab() }
+		if a.activeHost() == nil {
+			_, _ = a.ctrl.NewWindow()
+		} else {
+			_, _ = a.ctrl.NewTab()
+		}
 		a.syncWindows()
 	case keymap.CmdNewWindow:
 		_, _ = a.ctrl.NewWindow()
@@ -847,35 +1067,51 @@ func (a *App) command(id keymap.CommandID) {
 	case keymap.CmdMoveTabToNewWindow:
 		if host := a.activeHost(); host != nil {
 			if win := a.ctrl.App().Window(host.id); win != nil && win.ActiveTab() != nil {
-				_, _ = a.ctrl.MoveTabToNewWindow(host.id, win.ActiveTab().ID); a.syncWindows()
+				_, _ = a.ctrl.MoveTabToNewWindow(host.id, win.ActiveTab().ID)
+				a.syncWindows()
 			}
 		}
 	case keymap.CmdMergeAllWindows:
 		_, _ = a.ctrl.MergeAllWindows()
 		a.syncWindows()
-	case keymap.CmdOpenFile: a.openFile()
-	case keymap.CmdOpenFolder: a.openFolder()
-	case keymap.CmdSave: _ = a.ctrl.SaveActive(a.saveAs)
+	case keymap.CmdOpenFile:
+		a.openFile()
+	case keymap.CmdOpenFolder:
+		a.openFolder()
+	case keymap.CmdSave:
+		_ = a.ctrl.SaveActive(a.saveAs)
 	case keymap.CmdSaveAs:
-		if path, err := a.saveAs(a.ctrl.ActiveKey()); err == nil && path != "" { _ = a.ctrl.SaveActiveAs(path) }
-	case keymap.CmdExportHTML: a.exportHTML()
-	case keymap.CmdExportPDF: a.exportPDF()
+		if path, err := a.saveAs(a.ctrl.ActiveKey()); err == nil && path != "" {
+			_ = a.ctrl.SaveActiveAs(path)
+		}
+	case keymap.CmdExportHTML:
+		a.exportHTML()
+	case keymap.CmdExportPDF:
+		a.exportPDF()
 	case keymap.CmdClosePaneOrTab:
 		a.ctrl.ClosePaneOrTab()
 		a.syncWindows()
-	case keymap.CmdCloseWindow: if host := a.activeHost(); host != nil && host.win != nil { host.win.Close() }
+	case keymap.CmdCloseWindow:
+		if host := a.activeHost(); host != nil && host.win != nil {
+			host.win.Close()
+		}
 	case keymap.CmdReopenClosedTab:
 		a.ctrl.ReopenClosed()
 		a.syncWindows()
-	case keymap.CmdSplitRight: a.ctrl.Split(shell.SplitHorizontal)
-	case keymap.CmdSplitDown: a.ctrl.Split(shell.SplitVertical)
+	case keymap.CmdSplitRight:
+		a.ctrl.Split(shell.SplitHorizontal)
+	case keymap.CmdSplitDown:
+		a.ctrl.Split(shell.SplitVertical)
 	case keymap.CmdSplitDualMode:
 		a.ctrl.SplitDual()
 	case keymap.CmdToggleSourceMode:
 		a.ctrl.ToggleSourceMode()
-	case keymap.CmdToggleSidebar: a.ctrl.ToggleSidebar()
-	case keymap.CmdSidebarFiles: a.ctrl.SetPanel(shell.SidebarFiles)
-	case keymap.CmdSidebarOutline: a.ctrl.SetPanel(shell.SidebarOutline)
+	case keymap.CmdToggleSidebar:
+		a.ctrl.ToggleSidebar()
+	case keymap.CmdSidebarFiles:
+		a.ctrl.SetPanel(shell.SidebarFiles)
+	case keymap.CmdSidebarOutline:
+		a.ctrl.SetPanel(shell.SidebarOutline)
 	case keymap.CmdToggleShowIgnored:
 		if tree := a.ctrl.Tree(); tree != nil {
 			tree.SetShowIgnored(!tree.ShowIgnored())
@@ -888,20 +1124,35 @@ func (a *App) command(id keymap.CommandID) {
 		a.focus.Set(!a.focus.Peek())
 		a.bumpLayout()
 	case keymap.CmdQuickOpen:
-		if host := a.activeHost(); host != nil { host.openPalette(paletteQuickOpen) }
+		if host := a.activeHost(); host != nil {
+			host.openPalette(paletteQuickOpen)
+		}
 	case keymap.CmdJumpHeading:
-		if host := a.activeHost(); host != nil { host.openPalette(paletteHeading) }
+		if host := a.activeHost(); host != nil {
+			host.openPalette(paletteHeading)
+		}
 	case keymap.CmdCommandPalette:
-		if host := a.activeHost(); host != nil { host.openPalette(paletteCommand) }
+		if host := a.activeHost(); host != nil {
+			host.openPalette(paletteCommand)
+		}
 	case keymap.CmdGlobalSearch:
-		if host := a.activeHost(); host != nil { host.openPalette(paletteSearch) }
+		if host := a.activeHost(); host != nil {
+			host.openPalette(paletteSearch)
+		}
 	case keymap.CmdFind:
-		if host := a.activeHost(); host != nil { host.openFind(false) }
+		if host := a.activeHost(); host != nil {
+			host.openFind(false)
+		}
 	case keymap.CmdFindReplace:
-		if host := a.activeHost(); host != nil { host.openFind(true) }
-	case keymap.CmdZoomIn: a.zoom(1)
-	case keymap.CmdZoomOut: a.zoom(-1)
-	case keymap.CmdZoomReset: a.zoom(0)
+		if host := a.activeHost(); host != nil {
+			host.openFind(true)
+		}
+	case keymap.CmdZoomIn:
+		a.zoom(1)
+	case keymap.CmdZoomOut:
+		a.zoom(-1)
+	case keymap.CmdZoomReset:
+		a.zoom(0)
 	case keymap.CmdPreferences:
 		a.openPreferences()
 	}
@@ -909,7 +1160,13 @@ func (a *App) command(id keymap.CommandID) {
 
 func (a *App) zoom(direction int) {
 	cfg := a.ctrl.Config()
-	if direction == 1 { cfg.FontSize = min(cfg.FontSize+1, 24) } else if direction == -1 { cfg.FontSize = max(cfg.FontSize-1, 12) } else { cfg.FontSize = 16 }
+	if direction == 1 {
+		cfg.FontSize = min(cfg.FontSize+1, 24)
+	} else if direction == -1 {
+		cfg.FontSize = max(cfg.FontSize-1, 12)
+	} else {
+		cfg.FontSize = 16
+	}
 	_ = a.ctrl.UpdateSettings(cfg)
 	a.syncPrefs()
 	*a.rt = *a.theme.ToRichtextTheme(a.ctrl.Typography())
@@ -935,7 +1192,7 @@ func (a *App) openFile() {
 	if err == nil {
 		for _, path := range paths {
 			_ = a.ctrl.OpenPath(path)
-}
+		}
 	}
 	a.syncWindows()
 }
@@ -944,7 +1201,7 @@ func (a *App) openFolder() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.parent(), Title: i18n.T(a.ctrl.Language(), i18n.CommandOpenFolder), Directory: true})
 	if err == nil && len(paths) > 0 {
 		_ = a.ctrl.OpenFolder(paths[0])
-}
+	}
 	a.syncWindows()
 }
 
@@ -957,4 +1214,6 @@ func (a *App) saveAs(old string) (string, error) {
 		Filters: []mygo.FileFilter{{Name: i18n.T(a.ctrl.Language(), i18n.CommandSaveAs), Extensions: []string{"md", "markdown", "mdown"}}}})
 }
 
-func cssColor(c style.Color) string { return fmt.Sprintf("rgba(%d, %d, %d, %.4f)", c.R, c.G, c.B, float64(c.A)/255) }
+func cssColor(c style.Color) string {
+	return fmt.Sprintf("rgba(%d, %d, %d, %.4f)", c.R, c.G, c.B, float64(c.A)/255)
+}
