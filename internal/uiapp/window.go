@@ -55,6 +55,12 @@ type windowHost struct {
 	sidebarW           *ui.Signal[float32]
 	scrolled           *ui.Signal[bool]
 	editors            map[string]ui.Element
+	palette            paletteState
+	findBar            findBarState
+	paletteOpen        *ui.Signal[bool]
+	findOpen           *ui.Signal[bool]
+	finders            map[string]finderSlot
+	debugMu            sync.Mutex
 }
 func NewApp(ctrl *Controller, opts AppOptions) *App {
 	cfg := ctrl.Config()
@@ -87,11 +93,12 @@ func (a *App) hostsList() []*windowHost {
 	return hosts
 }
 func (h *windowHost) bump(sig *ui.Signal[int]) {
-	if h.win != nil {
-		h.win.Update(func() { sig.Set(sig.Peek() + 1) })
-		return
+	run := func() {
+		if sig == h.layoutRev { h.reconcileFind() }
+		sig.Set(sig.Peek() + 1)
 	}
-	sig.Set(sig.Peek() + 1)
+	if h.win != nil { h.win.Update(run); return }
+	run()
 }
 func (a *App) bumpLayout() { for _, host := range a.hostsList() { host.bump(host.layoutRev) } }
 func (a *App) bumpMeta() { for _, host := range a.hostsList() { host.bump(host.metaRev) } }
@@ -111,7 +118,11 @@ func (a *App) newHost(id string) *windowHost {
 	width = max(a.metrics.SidebarMinW, min(a.metrics.SidebarMaxW, width))
 	host := &windowHost{App: a, id: id, layoutRev: ui.NewSignal(0), metaRev: ui.NewSignal(0),
 		gitRev: ui.NewSignal(0), renaming: ui.NewSignal(false), rename: ui.NewSignal(""), renameKey: ui.NewSignal(""),
-		sidebarW: ui.NewSignal(width), scrolled: ui.NewSignal(false), editors: map[string]ui.Element{}}
+		sidebarW: ui.NewSignal(width), scrolled: ui.NewSignal(false), editors: map[string]ui.Element{},
+		palette: newPaletteState(), findBar: newFindBarState(), finders: map[string]finderSlot{}}
+	host.paletteOpen, host.findOpen = host.palette.open, host.findBar.open
+	host.publishPalette()
+	host.publishFind()
 	a.hosts[id] = host
 	return host
 }
@@ -142,6 +153,7 @@ func (a *App) windowClosed(id string) {
 	delete(a.hosts, id)
 	if host != nil && a.win == host.win { a.win = nil }
 	a.mu.Unlock()
+	if host != nil { host.cancelPaletteSearch(); host.closeFinders() }
 	_ = a.ctrl.CloseWindow(id)
 }
 func (a *App) syncWindows() {
@@ -514,7 +526,25 @@ func (h *windowHost) workspaceZ(win *shell.WindowState) {
 			h.wordBadge(source)
 		})
 		ui.Dynamic(func() { _ = h.metaRev.Get(); h.toast() })
+		ui.Dynamic(func() { if h.palette.open.Get() { h.paletteOverlay() } })
+		ui.Dynamic(func() { if h.findBar.open.Get() { h.findOverlay() } })
 	})
+}
+func (h *windowHost) postUI(fn func()) {
+	if h.win != nil { h.win.Update(fn); return }
+	if h.ctx != nil { h.ctx.Post(fn); return }
+	fn()
+}
+func (h *windowHost) overlayOpen() bool {
+	return h.renaming.Peek() || h.paletteOpen.Peek() || h.findOpen.Peek()
+}
+func (h *windowHost) focusActiveEditor() {
+	win := h.ctrl.App().Window(h.id)
+	if win == nil { win = h.ctrl.App().ActiveWindow() }
+	if win == nil || win.ActiveTab() == nil { return }
+	if leaf := win.ActiveTab().FocusedLeaf(); leaf != nil {
+		if ed, ok := h.editors[leaf.PaneID]; ok { ed.Focus() }
+	}
 }
 func (h *windowHost) rail(win *shell.WindowState) {
 	if win == nil || win.Sidebar.Visible || !h.ctrl.Config().MarginTickRail { return }
@@ -625,6 +655,7 @@ func (a *App) WaitTransition() <-chan struct{} {
 func (a *App) Controller() *Controller { return a.ctrl }
 func (a *App) Focus() { if host := a.activeHost(); host != nil && host.win != nil { host.win.Focus() } }
 func (a *App) Close() {
+	for _, host := range a.hostsList() { host.cancelPaletteSearch(); host.closeFinders() }
 	for _, sub := range a.subs {
 		sub()
 	}
@@ -668,8 +699,9 @@ func (a *App) buildMenu() *mygo.Menu {
 		}
 			items = append(items, a.menuCommand(item.Command, zh))
 			if item.Command == keymap.CmdZoomIn {
-				items = append(items, a.menuZoomAlternate("CmdOrCtrl+Plus"),
-					a.menuZoomAlternate("Shift+CmdOrCtrl+Plus"))
+				items = append(items, a.menuAlternate(keymap.CmdZoomIn, "CmdOrCtrl+Plus"),
+					a.menuAlternate(keymap.CmdQuickOpen, "Shift+CmdOrCtrl+O"),
+					a.menuAlternate(keymap.CmdZoomIn, "Shift+CmdOrCtrl+Plus"))
 			}
 		}
 		if descriptor.ID == "menu.view" {
@@ -693,19 +725,18 @@ func (a *App) menuCommand(id keymap.CommandID, zh bool) *mygo.MenuItem {
 	return &mygo.MenuItem{ID: string(id), Label: label, Accelerator: accelerator(id),
 		Click: func(*mygo.MenuItem, *mygo.Window) { a.command(id) }}
 }
-func (a *App) menuZoomAlternate(acc string) *mygo.MenuItem {
-	cmd, _ := keymap.Default().Command(keymap.CmdZoomIn)
+func (a *App) menuAlternate(id keymap.CommandID, acc string) *mygo.MenuItem {
+	cmd, _ := keymap.Default().Command(id)
 	label := cmd.Title
 	if a.ctrl.Language() == i18n.LangZH {
 		label = cmd.TitleZH
 	}
 	return &mygo.MenuItem{Label: label, Accelerator: acc, Hidden: true,
-		Click: func(*mygo.MenuItem, *mygo.Window) { a.command(keymap.CmdZoomIn) }}
+		Click: func(*mygo.MenuItem, *mygo.Window) { a.command(id) }}
 }
 func deferredMenuItem(id keymap.CommandID) bool {
 	switch id {
-	case keymap.CmdFind, keymap.CmdFindReplace, keymap.CmdQuickOpen, keymap.CmdCommandPalette,
-		keymap.CmdGlobalSearch, keymap.CmdJumpHeading, keymap.CmdPreferences:
+	case keymap.CmdPreferences:
 		return true
 	}
 	return false
@@ -770,6 +801,18 @@ func (a *App) command(id keymap.CommandID) {
 	case keymap.CmdToggleFocusMode:
 		a.focus.Set(!a.focus.Peek())
 		a.bumpLayout()
+	case keymap.CmdQuickOpen:
+		if host := a.activeHost(); host != nil { host.openPalette(paletteQuickOpen) }
+	case keymap.CmdJumpHeading:
+		if host := a.activeHost(); host != nil { host.openPalette(paletteHeading) }
+	case keymap.CmdCommandPalette:
+		if host := a.activeHost(); host != nil { host.openPalette(paletteCommand) }
+	case keymap.CmdGlobalSearch:
+		if host := a.activeHost(); host != nil { host.openPalette(paletteSearch) }
+	case keymap.CmdFind:
+		if host := a.activeHost(); host != nil { host.openFind(false) }
+	case keymap.CmdFindReplace:
+		if host := a.activeHost(); host != nil { host.openFind(true) }
 	case keymap.CmdZoomIn: a.zoom(1)
 	case keymap.CmdZoomOut: a.zoom(-1)
 	case keymap.CmdZoomReset: a.zoom(0)

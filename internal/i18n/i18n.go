@@ -103,6 +103,33 @@ const (
 	PaletteResultsCount            Key = "palette.results_count"
 	PaletteLoading                 Key = "palette.loading"
 	PaletteCancelHint              Key = "palette.cancel_hint"
+	PaletteTagFile                 Key = "palette.tag_file"
+	PaletteTagRecent               Key = "palette.tag_recent"
+	PaletteTagHeading              Key = "palette.tag_heading"
+	PaletteTagCommand              Key = "palette.tag_command"
+	PaletteTagFilename             Key = "palette.tag_filename"
+	PaletteTagBody                 Key = "palette.tag_body"
+	PaletteSearchFailed            Key = "palette.search_failed"
+)
+
+// Find bar.
+const (
+	FindNext              Key = "find.next"
+	FindPrevious          Key = "find.previous"
+	FindClose             Key = "find.close"
+	FindCaseSensitive     Key = "find.case_sensitive"
+	FindCaseShort         Key = "find.case_short"
+	FindWholeWord         Key = "find.whole_word"
+	FindWholeShort        Key = "find.whole_short"
+	FindRegex             Key = "find.regex"
+	FindRegexShort        Key = "find.regex_short"
+	FindReplacePlaceholder Key = "find.replace_placeholder"
+	FindRegexUnsupported  Key = "find.regex_unsupported"
+	FindBadPattern        Key = "find.bad_pattern"
+	FindCountZero         Key = "find.count_zero"
+	FindCountPending      Key = "find.count_pending"
+	FindCountUnknown      Key = "find.count_unknown"
+	FindCountCurrent      Key = "find.count_current"
 )
 
 // Settings.
@@ -285,6 +312,30 @@ var entries = []entry{
 	{PaletteResultsCount, "%d results", "%d 个结果"},
 	{PaletteLoading, "Searching…", "正在搜索…"},
 	{PaletteCancelHint, "Esc to cancel", "Esc 取消"},
+	{PaletteTagFile, "File", "文件"},
+	{PaletteTagRecent, "Recent", "最近"},
+	{PaletteTagHeading, "Heading", "标题"},
+	{PaletteTagCommand, "Command", "命令"},
+	{PaletteTagFilename, "Filename", "文件名"},
+	{PaletteTagBody, "Content", "正文"},
+	{PaletteSearchFailed, "Search failed", "搜索失败"},
+
+	{FindNext, "Next match", "下一个匹配"},
+	{FindPrevious, "Previous match", "上一个匹配"},
+	{FindClose, "Close find bar", "关闭查找栏"},
+	{FindCaseSensitive, "Match case", "区分大小写"},
+	{FindCaseShort, "Aa", "Aa"},
+	{FindWholeWord, "Whole word", "全词匹配"},
+	{FindWholeShort, "W", "词"},
+	{FindRegex, "Regular expression", "正则表达式"},
+	{FindRegexShort, ".*", ".*"},
+	{FindReplacePlaceholder, "Replace with", "替换为"},
+	{FindRegexUnsupported, "Regular expressions are not available in Source Mode", "源码模式不支持正则表达式"},
+	{FindBadPattern, "Invalid regular expression", "正则表达式无效"},
+	{FindCountZero, "0/0", "0/0"},
+	{FindCountPending, "≥%d", "≥%d"},
+	{FindCountUnknown, "—/%d", "—/%d"},
+	{FindCountCurrent, "%d/%d", "%d/%d"},
 
 	{SettingsTitle, "Settings", "设置"},
 	{SettingsGeneral, "General", "通用"},

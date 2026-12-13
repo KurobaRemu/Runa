@@ -293,9 +293,12 @@ func TestEveryEnabledMenuCommandIsHandled(t *testing.T) {
 	app := NewApp(testController(t), AppOptions{ForceLight: true})
 	t.Cleanup(func() { app.Close() })
 	deferred := map[keymap.CommandID]bool{
-		keymap.CmdFind: true, keymap.CmdFindReplace: true, keymap.CmdQuickOpen: true,
+		keymap.CmdPreferences: true,
+	}
+	enabled := map[keymap.CommandID]bool{
+		keymap.CmdQuickOpen: true, keymap.CmdJumpHeading: true,
 		keymap.CmdCommandPalette: true, keymap.CmdGlobalSearch: true,
-		keymap.CmdJumpHeading: true, keymap.CmdPreferences: true,
+		keymap.CmdFind: true, keymap.CmdFindReplace: true,
 	}
 	seen := map[keymap.CommandID]bool{}
 	var walk func(items []*mygo.MenuItem)
@@ -321,6 +324,9 @@ func TestEveryEnabledMenuCommandIsHandled(t *testing.T) {
 				}
 				continue
 			}
+			if enabled[id] && item.Accelerator == "" {
+				t.Errorf("navigation command %q has no accelerator", item.ID)
+			}
 			if item.Disabled {
 				t.Errorf("implemented command %q is disabled", item.ID)
 			}
@@ -334,6 +340,247 @@ func TestEveryEnabledMenuCommandIsHandled(t *testing.T) {
 		if !seen[id] {
 			t.Errorf("deferred command %q is missing from the menu", id)
 		}
+	}
+	for id := range enabled {
+		if !seen[id] {
+			t.Errorf("navigation command %q is missing from the menu", id)
+		}
+	}
+}
+
+func TestPaletteModesPrefixAndEscFocusReturn(t *testing.T) {
+	app, host, tester := mountRenderedApp(t, 900, 640, func(t *testing.T, controller *Controller) {
+		openTestFolder(t, controller, "sample.md")
+	})
+	win := app.ctrl.App().ActiveWindow()
+	if win == nil || win.ActiveTab() == nil || win.ActiveTab().FocusedLeaf() == nil {
+		t.Fatal("palette fixture has no active pane")
+	}
+	leaf := win.ActiveTab().FocusedLeaf()
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	layout := host.layoutRev.Peek()
+	app.command(keymap.CmdQuickOpen)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if !host.paletteOpen.Peek() || host.effectivePaletteMode() != paletteQuickOpen {
+		t.Fatalf("quick open mode = %v open=%v", host.effectivePaletteMode(), host.paletteOpen.Peek())
+	}
+	if !tester.Focused(i18n.T(i18n.LangEN, i18n.PaletteQuickOpenPlaceholder)) {
+		t.Fatal("quick-open query input did not take focus")
+	}
+	if len(host.palette.results.Peek()) == 0 {
+		t.Fatal("quick open returned no open or workspace file")
+	}
+
+	host.palette.query.Set("@")
+	tester.Frame()
+	tester.Frame()
+	if host.effectivePaletteMode() != paletteHeading {
+		t.Fatalf("prefix @ mode = %v, want heading", host.effectivePaletteMode())
+	}
+	if got := host.paletteDebug()["mode"]; got != "heading" {
+		t.Fatalf("debug palette mode = %v, want heading", got)
+	}
+	if len(host.palette.results.Peek()) < 2 {
+		t.Fatalf("heading palette results = %d, want sample headings", len(host.palette.results.Peek()))
+	}
+	tester.Key(0, ui.KeyDown)
+	tester.Frame()
+	if host.palette.selected.Peek() != 1 {
+		t.Fatalf("palette selection = %d, want 1 after Down", host.palette.selected.Peek())
+	}
+	tester.Key(0, ui.KeyUp)
+	tester.Frame()
+	if host.palette.selected.Peek() != 0 {
+		t.Fatalf("palette selection = %d, want 0 after Up", host.palette.selected.Peek())
+	}
+
+	host.palette.query.Set(">")
+	tester.Frame()
+	tester.Frame()
+	if host.effectivePaletteMode() != paletteCommand {
+		t.Fatalf("prefix > mode = %v, want command", host.effectivePaletteMode())
+	}
+	results := host.palette.results.Peek()
+	if len(results) == 0 {
+		t.Fatal("command palette returned no commands")
+	}
+	hasShortcut := false
+	for _, result := range results {
+		hasShortcut = hasShortcut || result.shortcut != ""
+	}
+	if !hasShortcut {
+		t.Fatal("command palette rendered no keycaps")
+	}
+	findIndex := -1
+	for i, result := range results {
+		if result.command == keymap.CmdFind {
+			findIndex = i
+			break
+		}
+	}
+	if findIndex < 0 {
+		t.Fatal("command palette did not list Find")
+	}
+	host.palette.selected.Set(findIndex)
+	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if host.paletteOpen.Peek() || !host.findOpen.Peek() {
+		t.Fatalf("command Enter palette=%v find=%v, want find open", host.paletteOpen.Peek(), host.findOpen.Peek())
+	}
+
+	host.closePalette(false)
+	app.command(keymap.CmdGlobalSearch)
+	tester.Frame()
+	if host.effectivePaletteMode() != paletteSearch || host.paletteWidth() != host.metrics.SearchModalWidth {
+		t.Fatalf("global search mode=%v width=%v", host.effectivePaletteMode(), host.paletteWidth())
+	}
+	host.palette.query.Set("Runa")
+	deadline := time.Now().Add(2 * time.Second)
+	for len(host.palette.results.Peek()) == 0 && time.Now().Before(deadline) {
+		tester.Frame()
+		time.Sleep(2 * time.Millisecond)
+		tester.Frame()
+	}
+	if len(host.palette.results.Peek()) == 0 {
+		t.Fatal("global search returned no Runa matches")
+	}
+	if host.palette.total <= 0 {
+		t.Fatal("global search did not report its total")
+	}
+
+	tester.Key(0, ui.KeyEscape)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if host.paletteOpen.Peek() {
+		t.Fatal("Esc did not close the palette")
+	}
+	if ed, ok := host.editors[leaf.PaneID]; !ok || !ed.Focused() {
+		t.Fatal("palette Esc did not return focus to the active editor")
+	}
+	if host.layoutRev.Peek() != layout {
+		t.Fatal("opening or closing the palette rebuilt the layout")
+	}
+}
+
+func waitFindCount(t *testing.T, host *windowHost, tester *ui.Tester, want int) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for host.findBar.count < want && time.Now().Before(deadline) {
+		tester.Frame()
+		time.Sleep(2 * time.Millisecond)
+		tester.Frame()
+	}
+	if host.findBar.count < want {
+		t.Fatalf("find count = %d, want at least %d", host.findBar.count, want)
+	}
+}
+
+func TestFindBarWYSIWYGAndSourceReplaceAndEscFocusReturn(t *testing.T) {
+	app, host, tester := mountRenderedApp(t, 1200, 800, func(t *testing.T, controller *Controller) {
+		openTestFolder(t, controller, "sample.md")
+	})
+	win := app.ctrl.App().ActiveWindow()
+	if win == nil || win.ActiveTab() == nil || win.ActiveTab().FocusedLeaf() == nil {
+		t.Fatal("find fixture has no active pane")
+	}
+	key := win.ActiveTab().FocusedLeaf().DocKey
+	md := app.ctrl.Document(key)
+	if md == nil || md.Doc == nil {
+		t.Fatal("find fixture has no document")
+	}
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	layout := host.layoutRev.Peek()
+	app.command(keymap.CmdFindReplace)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if !host.findOpen.Peek() || !host.findBar.replaceShown.Peek() {
+		t.Fatalf("find bar open=%v replace=%v", host.findOpen.Peek(), host.findBar.replaceShown.Peek())
+	}
+	if !tester.Focused(i18n.T(i18n.LangEN, i18n.CommandFind)) {
+		t.Fatal("find query input did not take focus")
+	}
+
+	const findText = "纸面是阅读的主场"
+	const replaceText = "纸面是阅读的核心"
+	host.findBar.query.Set(findText)
+	waitFindCount(t, host, tester, 1)
+	host.findBar.replacement.Set(replaceText)
+	before := md.Doc.Source()
+	host.replaceFind(false)
+	tester.Frame()
+	after := md.Doc.Source()
+	if before == after || !strings.Contains(after, replaceText) {
+		t.Fatalf("WYSIWYG replace did not rewrite the document: %q", after)
+	}
+
+	tester.Key(0, ui.KeyEscape)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if host.findOpen.Peek() {
+		t.Fatal("Esc did not close the find bar")
+	}
+	if ed, ok := host.editors[win.ActiveTab().FocusedLeaf().PaneID]; !ok || !ed.Focused() {
+		t.Fatal("WYSIWYG find Esc did not return focus to the editor")
+	}
+	if host.layoutRev.Peek() != layout {
+		t.Fatal("WYSIWYG find bar open/close rebuilt the layout")
+	}
+
+	app.ctrl.ToggleSourceMode()
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if win.ActiveTab().FocusedLeaf() == nil || win.ActiveTab().FocusedLeaf().Mode != shell.PaneSource {
+		t.Fatal("source-mode fixture did not switch the active pane")
+	}
+	layout = host.layoutRev.Peek()
+	app.command(keymap.CmdFindReplace)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if !host.findOpen.Peek() || !host.findBar.source {
+		t.Fatalf("source find open=%v source=%v", host.findOpen.Peek(), host.findBar.source)
+	}
+	host.findBar.query.Set("Runa")
+	waitFindCount(t, host, tester, 1)
+	host.findBar.replacement.Set("RunaSource")
+	host.replaceFind(true)
+	tester.Frame()
+	session := md.SourceSession()
+	if session == nil || !session.Active() {
+		t.Fatal("source session is not active")
+	}
+	if !strings.Contains(session.Buffer.String(), "RunaSource") {
+		t.Fatalf("source replace did not rewrite the buffer: %q", session.Buffer.String())
+	}
+	if session.Buffer.String() != md.Doc.Source() {
+		t.Fatal("source replace did not sync back to the rich document")
+	}
+
+	tester.Key(0, ui.KeyEscape)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if host.findOpen.Peek() {
+		t.Fatal("source find Esc did not close the find bar")
+	}
+	if ed, ok := host.editors[win.ActiveTab().FocusedLeaf().PaneID]; !ok || !ed.Focused() {
+		t.Fatal("source find Esc did not return focus to the source editor")
+	}
+	if host.layoutRev.Peek() != layout {
+		t.Fatal("find bar open/close rebuilt the layout")
 	}
 }
 
@@ -533,5 +780,83 @@ func TestHeadlessRenameRefreshesTree(t *testing.T) {
 	tree := app.ctrl.Tree()
 	if tree == nil || tree.Node("renamed.md") == nil || tree.Node("note.md") != nil {
 		t.Fatalf("file tree did not refresh to renamed.md: %+v", tree)
+	}
+}
+
+func TestSourceFindIgnoresWYSIWYGRegex(t *testing.T) {
+	app, host, tester := mountRenderedApp(t, 1200, 800, func(t *testing.T, controller *Controller) {
+		openTestFolder(t, controller, "sample.md")
+	})
+	app.command(keymap.CmdFind)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	host.findBar.regex.Set(true)
+	host.findBar.query.Set("Runa")
+	waitFindCount(t, host, tester, 1)
+	app.ctrl.ToggleSourceMode()
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if host.findOpen.Peek() {
+		t.Fatal("mode switch left the stale WYSIWYG find bar open")
+	}
+	app.command(keymap.CmdFind)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	if !host.findOpen.Peek() || !host.findBar.source || host.findBar.regex.Peek() {
+		t.Fatalf("source find open=%v source=%v regex=%v", host.findOpen.Peek(), host.findBar.source,
+			host.findBar.regex.Peek())
+	}
+	if host.findBar.err != "" {
+		t.Fatalf("source find carried a regex error: %v", host.findBar.err)
+	}
+	waitFindCount(t, host, tester, 1)
+}
+
+func TestQuickOpenRefreshesAfterFolderChange(t *testing.T) {
+	var first, second string
+	app, host, tester := mountRenderedApp(t, 900, 640, func(t *testing.T, controller *Controller) {
+		first, second = t.TempDir(), t.TempDir()
+		if err := os.WriteFile(filepath.Join(first, "alpha.md"), []byte("# Alpha\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(second, "beta.md"), []byte("# Beta\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := controller.OpenFolder(first); err != nil {
+			t.Fatal(err)
+		}
+	})
+	waitFile := func(name string) {
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, file := range host.palette.files {
+				if filepath.Base(file) == name {
+					return
+				}
+			}
+			tester.Frame()
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("quick open did not refresh %s (root %q)", name, host.palette.filesRoot)
+	}
+	app.command(keymap.CmdQuickOpen)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	waitFile("alpha.md")
+	host.closePalette(false)
+	if err := app.ctrl.OpenFolder(second); err != nil {
+		t.Fatal(err)
+	}
+	app.command(keymap.CmdQuickOpen)
+	for i := 0; i < 3; i++ {
+		tester.Frame()
+	}
+	waitFile("beta.md")
+	if root := app.ctrl.Tree().Root(); host.palette.filesRoot != root {
+		t.Fatalf("quick open root = %q, want %q", host.palette.filesRoot, root)
 	}
 }

@@ -60,7 +60,11 @@ func (a *App) ServeDebug(addr string) error {
 // geometry, so VM QA can assert the top bar clears the traffic lights.
 func (a *App) debugState() map[string]any {
 	state := a.ctrl.debugState()
+	state["palette"] = emptyPaletteDebug()
+	state["findBar"] = emptyFindDebug()
 	if host := a.activeHost(); host != nil {
+		state["palette"] = host.paletteDebug()
+		state["findBar"] = host.findBarDebug()
 		var bar ui.TitleBar
 		if host.ctx != nil {
 			bar = host.ctx.TitleBar().Peek()
@@ -71,6 +75,13 @@ func (a *App) debugState() map[string]any {
 		}
 	}
 	return state
+}
+func emptyPaletteDebug() map[string]any {
+	return map[string]any{"open": false, "mode": "quick_open", "query": "", "selected": 0,
+		"results": []map[string]any{}, "total": 0, "truncated": false, "loading": false}
+}
+func emptyFindDebug() map[string]any {
+	return map[string]any{"open": false, "replace": false, "query": "", "count": 0, "current": 0, "source": false}
 }
 
 // opaqueScreenshot composites a captured page over an opaque backdrop so

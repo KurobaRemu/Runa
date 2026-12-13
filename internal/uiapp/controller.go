@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 	"github.com/KurobaRemu/Runa/internal/i18n"
+	"github.com/KurobaRemu/Runa/internal/search"
 	"github.com/KurobaRemu/Runa/internal/settings"
 	"github.com/KurobaRemu/Runa/internal/shell"
 	"github.com/KurobaRemu/Runa/internal/theme"
@@ -50,6 +51,7 @@ type Controller struct {
 	syncing     map[string]bool
 	postUI      func(string, func())
 	lastErr     error
+	recent      []string
 }
 func NewController(opts Options) (*Controller, error) {
 	store := settings.NewStore(opts.StateDir)
@@ -86,6 +88,7 @@ func NewController(opts Options) (*Controller, error) {
 		} else if w.ID == win.ID { _, _ = c.newDraftIn(w.ID, "") }
 	}
 	_ = c.app.SetActiveWindow(win.ID)
+	for _, key := range c.openKeys() { c.recordRecent(key) }
 	return c, nil
 }
 func typography(cfg settings.Settings) theme.Typography {
@@ -134,6 +137,46 @@ func (c *Controller) Tree() *workspace.Tree {
 	return c.tree
 }
 func (c *Controller) Document(key string) *shell.ManagedDoc { return c.app.DocumentPool().Get(key) }
+func (c *Controller) RecentFiles() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.recent...)
+}
+func (c *Controller) recordRecent(path string) {
+	if strings.TrimSpace(path) == "" || shell.IsDraftKey(path) {
+		return
+	}
+	canonical, err := shell.CanonicalPath(path)
+	if err != nil { return }
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := []string{canonical}
+	for _, item := range c.recent {
+		if item != canonical { out = append(out, item) }
+	}
+	if len(out) > 20 { out = out[:20] }
+	c.recent = out
+}
+func (c *Controller) OpenFiles() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, win := range c.Snapshot() {
+		for _, tab := range win.Tabs {
+			for _, key := range tab.DocKeys() {
+				md := c.Document(key)
+				if md == nil || md.Draft() || md.Path == "" || seen[md.Path] { continue }
+				seen[md.Path] = true
+				out = append(out, md.Path)
+			}
+		}
+	}
+	return out
+}
+func (c *Controller) WorkspaceFiles(ctx context.Context) ([]string, error) {
+	tree := c.Tree()
+	if tree == nil { return nil, nil }
+	return search.ListFiles(ctx, tree.Root())
+}
 func (c *Controller) Snapshot() []*shell.WindowState { c.mu.Lock(); defer c.mu.Unlock(); return c.app.Snapshot() }
 func (c *Controller) Subscribe(fn func()) func() {
 	c.mu.Lock(); id := c.nextSub; c.nextSub++; c.subs[id] = fn; c.mu.Unlock()
@@ -204,6 +247,7 @@ func (c *Controller) OpenPath(path string) error {
 	if info.IsDir() { return c.OpenFolder(path) }
 	canonical, err := shell.CanonicalPath(path)
 	if err != nil { return err }
+	c.recordRecent(canonical)
 	for _, win := range c.app.Windows() {
 		for _, tab := range win.Tabs {
 			for _, key := range tab.DocKeys() {
@@ -416,6 +460,7 @@ func (c *Controller) SaveActiveAs(path string) error {
 	if err != nil { return err }
 	if err := c.app.DocumentPool().Save(newKey); err != nil { return err }
 	c.migrateKey(old, newKey)
+	c.recordRecent(newKey)
 	c.Prune(); c.changed()
 	return nil
 }

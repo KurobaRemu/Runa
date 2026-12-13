@@ -45,7 +45,7 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 				view = session.View().Style(style.Width(style.Fill), style.Height(style.Fill))
 				h.editors[leaf.PaneID] = view
 				ui.Effect(func() { if view.Focused() { h.focusLeaf(win, tab, leaf) } })
-				if !h.renaming.Peek() {
+				if !h.overlayOpen() {
 					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID { view.AutoFocus() }
 				}
 			})
@@ -68,6 +68,7 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 						Font: ui.Font{Size: typ.FontSize, Lang: string(lang)}, Theme: h.rt,
 						Typewriter: h.typewriter.Peek(), FocusMode: h.focus.Peek(), FocusDimColor: style.LightDark(h.pair.Light.Palette.Canvas, h.pair.Dark.Palette.Canvas),
 						NoScrollbar: true, Spans: h.spans,
+						Finder: h.finderFor(leaf.DocKey, md.Doc),
 						OnChange: func() { h.ctrl.RichChanged(leaf.DocKey) },
 						OnLink: func(raw string) { _ = h.ctrl.OpenRelativeLink(raw, md.BaseDir) },
 						OnViewport: func(v richtext.Viewport) {
@@ -79,7 +80,7 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 				h.editors[leaf.PaneID] = ed
 				ui.Effect(func() { if ed.Focused() { h.focusLeaf(win, tab, leaf) } })
-				if !h.renaming.Peek() {
+				if !h.overlayOpen() {
 					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID { ed.AutoFocus() }
 				}
 			})
