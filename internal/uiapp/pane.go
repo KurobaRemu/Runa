@@ -48,8 +48,8 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 			if session == nil {
 				return
 			}
-			_ = h.ctrl.BindSource(leaf.DocKey, func() { h.bump(h.metaRev) })
-			h.configureSourceSession(session)
+			_ = h.ctrl.BindSource(leaf.DocKey, func() { h.bump(h.metaRev); h.scheduleSpelling(leaf.DocKey, md) })
+			h.configureSourceSession(leaf.DocKey, session)
 			var view ui.Element
 			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
 				style.Background(h.canvasColor()), style.Padding(10, 20, 10, 20)).OnPointer(func(ev ui.PointerEvent) {
@@ -62,11 +62,13 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 					return h.ctrl.HandleImagePasteKey(leaf.DocKey, leaf.Mode, ev.Key, ev.Mods)
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 				h.editors[leaf.PaneID] = view
+				h.sourceEditors[leaf.PaneID] = true
 				ui.Effect(func() {
 					if view.Focused() {
 						h.focusLeaf(win, tab, leaf)
 					}
 				})
+				ui.Effect(func() { h.ensureSpellCheck(leaf.DocKey, md) })
 				if !h.overlayOpen() {
 					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID {
 						view.AutoFocus()
@@ -106,8 +108,9 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 							return h.ctrl.HandleImagePasteKey(leaf.DocKey, leaf.Mode, key, mods)
 						},
 						Finder:   h.finderFor(leaf.DocKey, md.Doc),
-						OnChange: func() { h.ctrl.RichChanged(leaf.DocKey) },
+						OnChange: func() { h.ctrl.RichChanged(leaf.DocKey); h.scheduleSpelling(leaf.DocKey, md) },
 						OnLink:   func(raw string) { _ = h.ctrl.OpenRelativeLink(raw, md.BaseDir) },
+						Spelling: h.spellingOptions(leaf.DocKey, md),
 						OnViewport: func(v richtext.Viewport) {
 							if imageSource != nil { imageSource.SetViewport(v) }
 							scrolled := v.Scroll > 0.5
@@ -123,11 +126,13 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 					})
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 				h.editors[leaf.PaneID] = ed
+				delete(h.sourceEditors, leaf.PaneID)
 				ui.Effect(func() {
 					if ed.Focused() {
 						h.focusLeaf(win, tab, leaf)
 					}
 				})
+				ui.Effect(func() { h.ensureSpellCheck(leaf.DocKey, md) })
 				if !h.overlayOpen() {
 					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID {
 						ed.AutoFocus()
@@ -236,13 +241,15 @@ func (h *windowHost) focusLeaf(win *shell.WindowState, tab *shell.TabState, leaf
 	if h.ctrl.App().FocusPane(win.ID, tab.ID, leaf.PaneID) == nil { h.bump(h.metaRev) }
 }
 
-func (h *windowHost) configureSourceSession(session *richtext.SourceModeSession) {
+func (h *windowHost) configureSourceSession(key string, session *richtext.SourceModeSession) {
 	if session == nil || !session.Active() { return }
 	typ := h.ctrl.Typography()
 	session.State.Whitespace = editor.WhitespaceNone
 	session.State.Font = editor.Font{Family: typ.CodeFont, Size: max(typ.FontSize*0.88, 12)}
 	session.State.LineHeight = typ.LineHeight
 	session.State.Theme = h.theme.ToEditorTheme()
+	session.State.ContextMenu = func(m *ui.Menu) { h.sourceSpellingMenu(m, key, session) }
+	h.applySpellingDiagnostics(key, session)
 }
 
 func (h *windowHost) refreshSourceSessions() {
@@ -252,7 +259,7 @@ func (h *windowHost) refreshSourceSessions() {
 				leaf := tab.Leaf(id)
 				if leaf == nil || leaf.Mode != shell.PaneSource { continue }
 				md := h.ctrl.Document(leaf.DocKey); if md == nil { continue }
-				if session := md.SourceSession(); session != nil && session.Active() { h.configureSourceSession(session) }
+				if session := md.SourceSession(); session != nil && session.Active() { h.configureSourceSession(leaf.DocKey, session) }
 			}
 		}
 	}

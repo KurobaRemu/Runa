@@ -163,6 +163,7 @@ const (
 	SettingsFocusMode            Key = "settings.focus_mode"
 	SettingsMarginTickRail       Key = "settings.margin_tick_rail"
 	SettingsSpellCheck           Key = "settings.spell_check"
+	SettingsGrammarCheck         Key = "settings.grammar_check"
 	SettingsImagePolicy          Key = "settings.image_policy"
 	SettingsImagePolicyAssets    Key = "settings.image_policy_assets"
 	SettingsImagePolicyDocAssets Key = "settings.image_policy_doc_assets"
@@ -181,6 +182,12 @@ const (
 	SettingsRestoreDefaults      Key = "settings.restore_defaults"
 	SettingsIncreaseItem         Key = "settings.increase_item"
 	SettingsDecreaseItem         Key = "settings.decrease_item"
+)
+
+// Spelling and grammar.
+const (
+	SpellingLearn  Key = "spelling.learn"
+	SpellingIgnore Key = "spelling.ignore"
 )
 
 // Status and toast messages.
@@ -396,6 +403,7 @@ var entries = []entry{
 	{SettingsFocusMode, "Focus Mode", "专注模式"},
 	{SettingsMarginTickRail, "Margin Tick Rail", "页边目录刻度轨"},
 	{SettingsSpellCheck, "Spell Check", "拼写检查"},
+	{SettingsGrammarCheck, "Grammar Check", "语法检查"},
 	{SettingsImagePolicy, "Image Save Policy", "图片保存策略"},
 	{SettingsImagePolicyAssets, "Copy to ./assets", "复制到 ./assets"},
 	{SettingsImagePolicyDocAssets, "Copy to ./${filename}.assets", "复制到 ./${filename}.assets"},
@@ -414,6 +422,9 @@ var entries = []entry{
 	{SettingsRestoreDefaults, "Restore Defaults", "恢复默认"},
 	{SettingsIncreaseItem, "Increase %s", "增大%s"},
 	{SettingsDecreaseItem, "Decrease %s", "减小%s"},
+
+	{SpellingLearn, "Learn Spelling", "学习拼写"},
+	{SpellingIgnore, "Ignore", "忽略"},
 
 	{StatusSaved, "Saved", "已保存"},
 	{StatusSaving, "Saving…", "正在保存…"},

@@ -39,6 +39,7 @@ func TestSettingsCorruptFallbackAndRoundTrip(t *testing.T) {
 	custom.FocusMode = true
 	custom.MarginTickRail = false
 	custom.SpellCheck = true
+	custom.GrammarCheck = true
 	custom.ImageAssetPolicy = ImageDocAssets
 	custom.PDFPaperSize = PaperLetter
 	custom.Language = LanguageZH
@@ -64,6 +65,38 @@ func TestSettingsCorruptFallbackAndRoundTrip(t *testing.T) {
 	}
 	if !fallback.HotExit || fallback.AutoSave {
 		t.Fatalf("defaults = %+v, want HotExit true and AutoSave false", fallback)
+	}
+}
+
+func TestSettingsSpellingDefaultsAndLegacyFile(t *testing.T) {
+	store := NewStore(t.TempDir())
+	defaults := DefaultSettings()
+	if !defaults.SpellCheck || defaults.GrammarCheck {
+		t.Fatalf("spelling defaults = %+v, want spell check on and grammar check off", defaults)
+	}
+	if err := os.MkdirAll(store.BaseDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(store.Path(), []byte(`{"appearance":"dark","fontSize":17}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !loaded.SpellCheck || loaded.GrammarCheck {
+		t.Fatalf("omitted spelling fields = %+v, want spell check on and grammar check off", loaded)
+	}
+	loaded.SpellCheck, loaded.GrammarCheck = false, true
+	if err := store.Save(loaded); err != nil {
+		t.Fatal(err)
+	}
+	roundTrip, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if roundTrip.SpellCheck || !roundTrip.GrammarCheck {
+		t.Fatalf("explicit spelling settings = %+v, want spell check off and grammar check on", roundTrip)
 	}
 }
 

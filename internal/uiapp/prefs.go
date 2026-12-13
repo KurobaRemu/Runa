@@ -104,6 +104,7 @@ func (a *App) preferencesOpen() bool {
 
 // applySettings persists a settings change and previews it on every window.
 func (a *App) applySettings(next settings.Settings) {
+	previous := a.ctrl.Config()
 	oldLang := a.ctrl.Language()
 	if err := a.ctrl.UpdateSettings(next); err != nil {
 		a.ctrl.recordErr(err)
@@ -124,6 +125,7 @@ func (a *App) applySettings(next settings.Settings) {
 		a.startTransition(target)
 	}
 	*a.rt = *a.theme.ToRichtextTheme(a.ctrl.Typography())
+	a.applySpellingSettings(previous, next)
 	a.refreshSourceSessions()
 	a.syncPrefs()
 	a.bumpLayout()
@@ -393,6 +395,12 @@ func (p *prefsState) typography(lang i18n.Lang, cfg settings.Settings) {
 	})
 	p.toggle(lang, i18n.SettingsMarginTickRail, cfg.MarginTickRail, func(on bool) {
 		p.set(func(next *settings.Settings) { next.MarginTickRail = on })
+	})
+	p.toggle(lang, i18n.SettingsSpellCheck, cfg.SpellCheck, func(on bool) {
+		p.set(func(next *settings.Settings) { next.SpellCheck = on })
+	})
+	p.toggle(lang, i18n.SettingsGrammarCheck, cfg.GrammarCheck, func(on bool) {
+		p.set(func(next *settings.Settings) { next.GrammarCheck = on })
 	})
 }
 

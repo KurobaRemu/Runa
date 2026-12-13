@@ -75,6 +75,7 @@ type Settings struct {
 	FocusMode        bool             `json:"focusMode"`
 	MarginTickRail   bool             `json:"marginTickRail"`
 	SpellCheck       bool             `json:"spellCheck"`
+	GrammarCheck     bool             `json:"grammarCheck"`
 	ImageAssetPolicy ImageAssetPolicy `json:"imageAssetPolicy"`
 	PDFPaperSize     PDFPaperSize     `json:"pdfPaperSize"`
 	Language         Language         `json:"language"`
@@ -99,7 +100,8 @@ func DefaultSettings() Settings {
 		TypewriterMode:   false,
 		FocusMode:        false,
 		MarginTickRail:   true,
-		SpellCheck:       false,
+		SpellCheck:       true,
+		GrammarCheck:     false,
 		ImageAssetPolicy: ImageAssets,
 		PDFPaperSize:     PaperA4,
 		Language:         LanguageSystem,

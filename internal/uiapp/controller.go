@@ -56,6 +56,7 @@ type Controller struct {
 	observers   map[string]observer
 	syncing     map[string]bool
 	postUI      func(string, func())
+	richChanged func(string)
 	lastErr     error
 	recent      []string
 	stateDir    string
@@ -282,6 +283,8 @@ func (c *Controller) emit(subs map[int]func()) {
 }
 
 func (c *Controller) SetPostUI(fn func(string, func())) { c.mu.Lock(); c.postUI = fn; c.mu.Unlock() }
+
+func (c *Controller) SetRichChangeHook(fn func(string)) { c.mu.Lock(); c.richChanged = fn; c.mu.Unlock() }
 
 // Persist schedules a Hot Exit session write without rebuilding any window.
 func (c *Controller) Persist() { c.schedule() }
@@ -524,6 +527,8 @@ func (c *Controller) MarkEdited(key string) {
 func (c *Controller) RichChanged(key string) {
 	if md := c.Document(key); md != nil && md.SourceSession().Active() { _ = c.app.DocumentPool().SyncSource(key) }
 	c.MarkEdited(key)
+	c.mu.Lock(); hook, closed := c.richChanged, c.closed; c.mu.Unlock()
+	if hook != nil && !closed { hook(key) }
 }
 
 func (c *Controller) EnsureSource(key string) (*richtext.SourceModeSession, error) {

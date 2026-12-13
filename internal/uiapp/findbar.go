@@ -250,7 +250,10 @@ func (h *windowHost) replaceFind(all bool) {
 		changed := false
 		if all { changed = session.State.FindReplaceAll(text) > 0 } else { changed = session.State.FindReplace(text) }
 		if changed {
-			if err := session.Sync(); err == nil { h.ctrl.MarkEdited(h.findBar.targetKey) }
+			if err := session.Sync(); err == nil {
+				h.ctrl.MarkEdited(h.findBar.targetKey)
+				if md := h.ctrl.Document(h.findBar.targetKey); md != nil { h.scheduleSpelling(h.findBar.targetKey, md) }
+			}
 		}
 	} else if md := h.ctrl.Document(h.findBar.targetKey); md != nil && md.Doc != nil {
 		if slot, ok := h.finders[h.findBar.targetKey]; ok && slot.doc == md.Doc {

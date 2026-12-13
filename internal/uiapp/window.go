@@ -24,6 +24,7 @@ type AppOptions struct {
 	CaptureProxy          bool
 	CaptureDir            string
 	ExitAfter, ForceLight bool
+	SpellChecker          SpellChecker
 }
 
 type App struct {
@@ -51,6 +52,7 @@ type App struct {
 	exitAfter         bool
 	frames            atomic.Int64
 	subs              []func()
+	spelling          *spellingService
 }
 
 type windowHost struct {
@@ -72,6 +74,7 @@ type windowHost struct {
 	treeRenameRel      *ui.Signal[string]
 	treeRename         *ui.Signal[string]
 	editors            map[string]ui.Element
+	sourceEditors      map[string]bool
 	palette            paletteState
 	findBar            findBarState
 	paletteOpen        *ui.Signal[bool]
@@ -94,8 +97,12 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 		cliOpen: ui.NewSignal(false), cliTitle: ui.NewSignal(""), cliBody: ui.NewSignal(""),
 		capture: opts.CaptureProxy, captureDir: opts.CaptureDir, exitAfter: opts.ExitAfter}
 	a.rt = initial.ToRichtextTheme(ctrl.Typography())
+	checker := opts.SpellChecker
+	if checker == nil { checker = systemSpellChecker{} }
+	a.spelling = newSpellingService(checker, cfg.SpellCheck, cfg.GrammarCheck, a.updateFor, a.spellingMarksChanged)
 	a.subs = append(a.subs, ctrl.Subscribe(a.bumpMeta), ctrl.SubscribeLayout(a.bumpLayout), ctrl.SubscribeGit(a.bumpGit))
 	ctrl.SetPostUI(a.updateFor)
+	ctrl.SetRichChangeHook(a.scheduleSpelling)
 	return a
 }
 
@@ -125,7 +132,10 @@ func (h *windowHost) bump(sig *ui.Signal[int]) {
 	run()
 }
 
-func (a *App) bumpLayout() { for _, host := range a.hostsList() { host.bump(host.layoutRev) } }
+func (a *App) bumpLayout() {
+	if a.spelling != nil { a.pruneSpelling() }
+	for _, host := range a.hostsList() { host.bump(host.layoutRev) }
+}
 
 func (a *App) bumpMeta() { for _, host := range a.hostsList() { host.bump(host.metaRev) } }
 
@@ -147,6 +157,7 @@ func (a *App) newHost(id string) *windowHost {
 	host := &windowHost{App: a, id: id, layoutRev: ui.NewSignal(0), metaRev: ui.NewSignal(0),
 		gitRev: ui.NewSignal(0), renaming: ui.NewSignal(false), rename: ui.NewSignal(""), renameKey: ui.NewSignal(""),
 		sidebarW: ui.NewSignal(width), scrolled: ui.NewSignal(false), editors: map[string]ui.Element{},
+		sourceEditors: map[string]bool{},
 		statsOpen: ui.NewSignal(false), railHover: ui.NewSignal(-1), railY: ui.NewSignal(float32(0)),
 		treeRenameRel: ui.NewSignal(""), treeRename: ui.NewSignal(""),
 		palette: newPaletteState(), findBar: newFindBarState(), finders: map[string]finderSlot{}}
@@ -223,19 +234,30 @@ func (a *App) window() *mygo.Window { a.mu.Lock(); defer a.mu.Unlock(); return a
 
 func (a *App) updateFor(key string, fn func()) {
 	id := a.ctrl.WindowForKey(key)
+	active := a.ctrl.App().ActiveWindowID()
 	a.mu.Lock()
 	host := a.hosts[id]
-	a.mu.Unlock()
-	if host == nil { host = a.activeHost() }
 	if host == nil {
+		host = a.hosts[active]
+	}
+	if host == nil {
+		for _, candidate := range a.hosts {
+			host = candidate
+			break
+		}
+	}
+	if host == nil {
+		a.mu.Unlock()
 		return
 	}
-	if host.win != nil {
-	host.win.Update(fn)
+	win, ctx := host.win, host.ctx
+	a.mu.Unlock()
+	if win != nil {
+		win.Update(fn)
 		return
-}
-	if host.ctx != nil {
-		host.ctx.Post(fn)
+	}
+	if ctx != nil {
+		ctx.Post(fn)
 	}
 }
 
@@ -728,6 +750,8 @@ func (a *App) Close() {
 		sub()
 	}
 	a.subs = nil
+	if a.spelling != nil { a.spelling.Close() }
+	a.ctrl.SetRichChangeHook(nil)
 	_ = a.ctrl.Close()
 }
 

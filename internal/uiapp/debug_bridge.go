@@ -61,6 +61,7 @@ func (a *App) ServeDebug(addr string) error {
 func (a *App) debugState() map[string]any {
 	state := a.ctrl.debugState()
 	state["prefsOpen"] = a.preferencesOpen()
+	state["spellCheck"] = a.ctrl.Config().SpellCheck
 	state["statsOpen"] = false
 	state["palette"] = emptyPaletteDebug()
 	state["findBar"] = emptyFindDebug()
