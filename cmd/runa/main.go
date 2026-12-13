@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/keymap"
 	"github.com/KurobaRemu/Runa/internal/settings"
 	"github.com/KurobaRemu/Runa/internal/shell"
@@ -26,6 +25,11 @@ func main() {
 	listThemes := flags.Bool("themes", false, "print the built-in themes")
 	showDefaults := flags.Bool("defaults", false, "print default settings")
 	selfCheck := flags.Bool("self-check", false, "run a headless state-machine smoke test")
+	stateDir := flags.String("state-dir", "", "override the Application Support state directory")
+	debugHTTP := flags.String("debug-http", "", "read-only QA bridge address, e.g. 127.0.0.1:7788")
+	captureDir := flags.String("capture-dir", "", "write deterministic capture PNGs here")
+	captureMatrix := flags.Bool("capture-matrix", false, "capture Light/Dark x Wide/Narrow frames")
+	exitAfterCapture := flags.Bool("exit-after-capture", false, "quit after the capture matrix")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		fmt.Fprintf(os.Stderr, "runa: %v\n", err)
 		os.Exit(2)
@@ -34,6 +38,16 @@ func main() {
 	switch {
 	case *showVersion:
 		fmt.Printf("Runa %s\n", Version)
+	case *captureMatrix:
+		if *captureDir == "" {
+			fmt.Fprintln(os.Stderr, "runa: --capture-matrix requires --capture-dir")
+			os.Exit(2)
+		}
+		if err := runApp(runOptions{stateDir: *stateDir, debugHTTP: *debugHTTP, captureDir: *captureDir,
+			captureMatrix: true, exitAfterCapture: *exitAfterCapture, docs: flags.Args()}); err != nil {
+			fmt.Fprintf(os.Stderr, "runa: %v\n", err)
+			os.Exit(1)
+		}
 	case *dumpKeymap:
 		for _, command := range keymap.Default().Commands() {
 			shortcut := command.Shortcut
@@ -55,10 +69,10 @@ func main() {
 		}
 		fmt.Printf("runa %s: headless self-check ok\n", Version)
 	default:
-		fmt.Printf("Runa %s · headless foundation · GUI arrives in Ticket 327\n", Version)
-		fmt.Printf("Usage: runa [--version|--dump-keymap|--themes|--defaults|--self-check]\n")
-		fmt.Printf("Documents: %d commands · %d themes · locale %s\n",
-			len(keymap.Default().Commands()), len(theme.Themes()), i18n.Resolve(i18n.LangSystem))
+		if err := runApp(runOptions{stateDir: *stateDir, debugHTTP: *debugHTTP, docs: flags.Args()}); err != nil {
+			fmt.Fprintf(os.Stderr, "runa: %v\n", err)
+			os.Exit(1)
+		}
 	}
 }
 
