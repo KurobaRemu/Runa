@@ -18,6 +18,7 @@ func (h *windowHost) workspace(win *shell.WindowState, tab *shell.TabState) {
 	if tab == nil || tab.Root == nil { ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)); return }
 	h.split(win, tab, tab.Root)
 }
+
 func (h *windowHost) split(win *shell.WindowState, tab *shell.TabState, node *shell.SplitNode) {
 	if node.IsBranch() {
 		ratio := ui.NewSignal(node.Ratio * 100)
@@ -32,37 +33,66 @@ func (h *windowHost) split(win *shell.WindowState, tab *shell.TabState, node *sh
 	}
 	h.leaf(win, tab, node)
 }
+
 func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {
-	md := h.ctrl.Document(leaf.DocKey); if md == nil { return }
+	md := h.ctrl.Document(leaf.DocKey)
+	if md == nil {
+		return
+	}
 	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(h.canvasColor())).Children(func() {
-		if len(tab.Root.PaneIDs()) > 1 { h.paneHeader(win, tab, leaf) }
+		if len(tab.Root.PaneIDs()) > 1 {
+			h.paneHeader(win, tab, leaf)
+		}
 		if leaf.Mode == shell.PaneSource {
-			session := md.SourceSession(); if session == nil { return }
+			session := md.SourceSession()
+			if session == nil {
+				return
+			}
 			_ = h.ctrl.BindSource(leaf.DocKey, func() { h.bump(h.metaRev) })
 			h.configureSourceSession(session)
 			var view ui.Element
 			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
 				style.Background(h.canvasColor()), style.Padding(10, 20, 10, 20)).OnPointer(func(ev ui.PointerEvent) {
-				if ev.Kind == ui.PointerPress { h.focusLeaf(win, tab, leaf); view.Focus() }
+				if ev.Kind == ui.PointerPress {
+					h.focusLeaf(win, tab, leaf)
+					view.Focus()
+				}
 			}).Children(func() {
-				view = session.View().Style(style.Width(style.Fill), style.Height(style.Fill))
+				view = session.View().OnKey(func(ev ui.KeyEvent) bool {
+					return h.ctrl.HandleImagePasteKey(leaf.DocKey, leaf.Mode, ev.Key, ev.Mods)
+				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 				h.editors[leaf.PaneID] = view
-				ui.Effect(func() { if view.Focused() { h.focusLeaf(win, tab, leaf) } })
+				ui.Effect(func() {
+					if view.Focused() {
+						h.focusLeaf(win, tab, leaf)
+					}
+				})
 				if !h.overlayOpen() {
-					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID { view.AutoFocus() }
+					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID {
+						view.AutoFocus()
+					}
 				}
 			})
 			return
 		}
 		lang, typ := h.ctrl.Language(), h.ctrl.Typography()
-		padX := float32(56); if len(tab.Root.PaneIDs()) > 1 { padX = 24 }
+		padX := float32(56)
+		if len(tab.Root.PaneIDs()) > 1 {
+			padX = 24
+		}
+		imageSource := h.ctrl.ImageSource(leaf.DocKey)
+		var images richtext.ImageSource
+		if imageSource != nil { images = imageSource }
 		var ed ui.Element
 		canvas := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
 			style.Align(style.Center), style.Background(h.canvasColor()))
 		canvas.OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind != ui.PointerPress { return }
-			h.focusLeaf(win, tab, leaf); ed.Focus()
-		}).Children(func() {
+			if ev.Kind != ui.PointerPress {
+				return
+			}
+			h.focusLeaf(win, tab, leaf)
+			ed.Focus()
+		}).OnFileDrop(func(files []string) { h.ctrl.handleFileDrop(leaf.DocKey, leaf.Mode, files) }).Children(func() {
 			ui.Column().Style(style.Width(style.Fill), style.MaxWidth(typ.MaxContentWidth+2*padX), style.Height(style.Fill),
 				style.Padding(34, padX, 26, padX)).Children(func() {
 				ed = ui.Untrack(func() ui.Element {
@@ -71,25 +101,56 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 						Font: ui.Font{Family: typ.FontFamily, Size: typ.FontSize, Lang: string(lang)}, Theme: h.rt,
 						Typewriter: h.typewriter.Peek(), FocusMode: h.focus.Peek(), FocusDimColor: style.LightDark(h.pair.Light.Palette.Canvas, h.pair.Dark.Palette.Canvas),
 						NoScrollbar: true, Spans: h.spans,
-						Finder: h.finderFor(leaf.DocKey, md.Doc),
+						Images: images, Invalidate: h.invalidateEditor,
+						OnKey: func(key ui.Key, mods ui.Modifiers) bool {
+							return h.ctrl.HandleImagePasteKey(leaf.DocKey, leaf.Mode, key, mods)
+						},
+						Finder:   h.finderFor(leaf.DocKey, md.Doc),
 						OnChange: func() { h.ctrl.RichChanged(leaf.DocKey) },
-						OnLink: func(raw string) { _ = h.ctrl.OpenRelativeLink(raw, md.BaseDir) },
+						OnLink:   func(raw string) { _ = h.ctrl.OpenRelativeLink(raw, md.BaseDir) },
 						OnViewport: func(v richtext.Viewport) {
+							if imageSource != nil { imageSource.SetViewport(v) }
 							scrolled := v.Scroll > 0.5
-							if h.scrolled.Peek() == scrolled { return }
-							h.ctx.Post(func() { if h.scrolled.Peek() != scrolled { h.scrolled.Set(scrolled) } })
+							if h.scrolled.Peek() == scrolled {
+								return
+							}
+							h.ctx.Post(func() {
+								if h.scrolled.Peek() != scrolled {
+									h.scrolled.Set(scrolled)
+								}
+							})
 						},
 					})
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
 				h.editors[leaf.PaneID] = ed
-				ui.Effect(func() { if ed.Focused() { h.focusLeaf(win, tab, leaf) } })
+				ui.Effect(func() {
+					if ed.Focused() {
+						h.focusLeaf(win, tab, leaf)
+					}
+				})
 				if !h.overlayOpen() {
-					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID { ed.AutoFocus() }
+					if focused := tab.FocusedLeaf(); focused != nil && focused.PaneID == leaf.PaneID {
+						ed.AutoFocus()
+					}
 				}
 			})
 		})
 	})
 }
+
+func (h *windowHost) invalidateEditor() {
+	h.App.mu.Lock()
+	win, ctx := h.win, h.ctx
+	h.App.mu.Unlock()
+	if win != nil {
+		win.Invalidate()
+		return
+	}
+	if ctx != nil {
+		ctx.Post(func() {})
+	}
+}
+
 func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {
 	ui.Dynamic(func() {
 		_ = h.metaRev.Get()
@@ -107,12 +168,14 @@ func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, lea
 		}).Children(func() { ui.Text(text).Style(style.FontSize(11), style.TextColor(fg), style.SingleLine(true)) })
 	})
 }
+
 func (h *windowHost) spans(_ int, ps richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
 	if ps.Heading != 0 || ps.CodeBlock || ps.Table { return spans }
 	line := float32(1.70); if typ := h.ctrl.Typography(); typ.LineHeight > 0 { line = typ.LineHeight }
 	for i := range spans { spans[i].Style = style.Of(spans[i].Style, style.LineHeight(line)) }
 	return spans
 }
+
 func (h *windowHost) wordBadge(source string) {
 	text := wordBadgeText(h.ctrl.Language(), source)
 	ui.ButtonBase().Label(text).Tooltip(i18n.T(h.ctrl.Language(), i18n.StatsTitle)).KeepFocus().OnClick(func() {
@@ -127,11 +190,13 @@ func (h *windowHost) wordBadge(source string) {
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }), style.NoWrap(true))
 	})
 }
+
 func wordBadgeText(lang i18n.Lang, source string) string {
 	words, minutes := wordStats(source)
 	if words == 0 { return i18n.T(lang, i18n.StatusWordCountZero) }
 	return fmt.Sprintf(i18n.T(lang, i18n.StatusWordCount), words, minutes)
 }
+
 func wordStats(source string) (int, int) {
 	words, inWord := 0, false
 	for _, r := range source {
@@ -145,6 +210,7 @@ func wordStats(source string) (int, int) {
 	}
 	minutes := (words + 299) / 300; if minutes < 1 { minutes = 1 }; return words, minutes
 }
+
 func (h *windowHost) toast() {
 	key := h.ctrl.Notice(); if key == "" { return }
 	top := func() float32 {
@@ -162,6 +228,7 @@ func (h *windowHost) toast() {
 		})
 	})
 }
+
 func headingTitle(h richtext.HeadingItem) string { return strings.TrimSpace(h.Text) }
 
 func (h *windowHost) focusLeaf(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {

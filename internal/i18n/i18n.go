@@ -206,6 +206,7 @@ const (
 	StatusWriteFailed       Key = "status.write_failed"
 	StatusRenameFailed      Key = "status.rename_failed"
 	StatusWordCountZero     Key = "status.word_count_zero"
+	StatusImageSaveFailed   Key = "status.image_save_failed"
 )
 
 // Word statistics popover.
@@ -435,6 +436,7 @@ var entries = []entry{
 	{StatusWriteFailed, "Could not save the file", "无法保存文件"},
 	{StatusRenameFailed, "Could not rename the file", "无法重命名文件"},
 	{StatusWordCountZero, "0 words", "0 字"},
+	{StatusImageSaveFailed, "Could not save the image", "无法保存图片"},
 
 	{StatsTitle, "Document Statistics", "文档统计"},
 	{StatsCJK, "CJK words", "中文字数"},

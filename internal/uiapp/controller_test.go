@@ -1,16 +1,25 @@
 package uiapp
 
 import (
+	"bytes"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/KurobaRemu/Runa/internal/assets"
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/shell"
 	"github.com/KurobaRemu/Runa/internal/workspace"
+	"github.com/egoist/mygo/transfer"
+	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/richtext"
 )
 
@@ -642,4 +651,512 @@ func TestGitStatusParsing(t *testing.T) {
 	if len(got) != len(want) {
 		t.Errorf("parsed %d entries, want %d: %v", len(got), len(want), got)
 	}
+}
+
+func controllerTestPNG(t *testing.T, width, height int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			img.Set(x, y, color.RGBA{R: uint8(20 + x*20), G: 90, B: uint8(200 - y*10), A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestDraftImageStagingAndSaveAsMigration(t *testing.T) {
+	controller := testController(t)
+	key := controller.ActiveKey()
+	md := controller.Document(key)
+	if md == nil {
+		t.Fatal("active draft missing")
+	}
+	result, err := assets.SaveBytes("", key, controller.stateDir, controller.Config().ImageAssetPolicy,
+		controllerTestPNG(t, 4, 3), ".png", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := "# Draft\n\n![](" + result.MarkdownPath + ")\n"
+	if err := md.Doc.ReplaceSource(0, len(md.Doc.Source()), source); err != nil {
+		t.Fatal(err)
+	}
+	controller.MarkEdited(key)
+	controller.SplitDual()
+	session, err := controller.EnsureSource(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.BindSource(key, nil); err != nil {
+		t.Fatal(err)
+	}
+	session.State.SetSelections(editor.Selection{Anchor: 0, Head: 0})
+	target := filepath.Join(t.TempDir(), "saved.md")
+	if err := controller.SaveActiveAs(target); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "draft-assets") {
+		t.Fatalf("saved Markdown still points into draft staging:\n%s", saved)
+	}
+	if !strings.Contains(string(saved), "![](assets/") {
+		t.Fatalf("saved Markdown lacks a migrated link:\n%s", saved)
+	}
+	newKey := controller.ActiveKey()
+	if newKey == key || newKey == "" {
+		t.Fatalf("save-as key = %q, old = %q", newKey, key)
+	}
+	migrated := filepath.Join(filepath.Dir(target), "assets", filepath.Base(result.Path))
+	if _, err := os.Stat(migrated); err != nil {
+		t.Fatalf("migrated picture: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(result.Path)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("draft staging folder survived save-as: %v", err)
+	}
+	if got, want := session.Buffer.String(), md.Doc.Source(); got != want {
+		t.Fatalf("Source Mode buffer after save-as = %q, want %q", got, want)
+	} else if strings.Contains(got, "draft-assets") || !strings.Contains(got, "assets/") {
+		t.Fatalf("Source Mode buffer kept a staging link after save-as:\n%s", got)
+	}
+	imageSource := controller.ImageSource(newKey)
+	if imageSource == nil {
+		t.Fatal("saved document has no image source")
+	}
+	url := "assets/" + filepath.Base(result.Path)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		imageResult := imageSource.LoadImage(richtext.ImageRequest{URL: url}, nil)
+		switch imageResult.Status {
+		case richtext.ImageReady:
+			if imageResult.Width != 4 || imageResult.Height != 3 {
+				t.Fatalf("loaded picture size = %dx%d", imageResult.Width, imageResult.Height)
+			}
+			return
+		case richtext.ImageFailed:
+			t.Fatalf("saved picture failed to load: %v", imageResult.Err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("saved picture did not load: %v", imageResult.Status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestFileDropInsertsImageAndOpensMarkdown(t *testing.T) {
+	dir := t.TempDir()
+	docPath := filepath.Join(dir, "doc.md")
+	otherPath := filepath.Join(dir, "other.md")
+	imagePath := filepath.Join(dir, "picked.png")
+	if err := os.WriteFile(docPath, []byte("# Doc\n\nbody\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(otherPath, []byte("# Other\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(imagePath, controllerTestPNG(t, 5, 4), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	app, _, tester := mountRenderedApp(t, 1200, 800, func(t *testing.T, controller *Controller) {
+		if err := controller.OpenFolder(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := controller.OpenPath(docPath); err != nil {
+			t.Fatal(err)
+		}
+	})
+	tester.Frame()
+	if !tester.DropFiles(ui.Point{X: 600, Y: 300}, imagePath, otherPath) {
+		t.Fatal("the window did not take the file drop")
+	}
+	tester.Frame()
+	docKey, err := shell.CanonicalPath(docPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	md := app.ctrl.Document(docKey)
+	if md == nil {
+		t.Fatal("dropped picture lost its document")
+	}
+	source := md.Doc.Source()
+	if !strings.Contains(source, "![](assets/") {
+		t.Fatalf("dropped picture was not inserted:\n%s", source)
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "assets"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("asset folder has %d entries, want 1", len(entries))
+	}
+	otherKey, err := shell.CanonicalPath(otherPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app.ctrl.Document(otherKey) == nil {
+		t.Fatal("dropped Markdown did not open")
+	}
+}
+
+func TestImagePasteUndoIsSingleStep(t *testing.T) {
+	controller := testController(t)
+	key := controller.ActiveKey()
+	md := controller.Document(key)
+	if md == nil {
+		t.Fatal("active draft missing")
+	}
+	const before = "# Undo\n\ntext\n"
+	if err := md.Doc.ReplaceSource(0, len(md.Doc.Source()), before); err != nil {
+		t.Fatal(err)
+	}
+	caret := len(before)
+	point := richtext.SourcePoint{Offset: caret, Affinity: richtext.BoundaryDownstream}
+	md.Doc.SetSourceSelection(richtext.SourceSelection{Anchor: point, Caret: point})
+
+	controller.clipboard = &fakeClipboard{
+		formats: []transfer.Format{transfer.PNG},
+		image:   controllerTestPNG(t, 4, 3),
+	}
+	if !controller.HandleImagePasteKey(key, shell.PaneWYSIWYG, ui.KeyV, ui.Cmd) {
+		t.Fatal("picture paste was not handled")
+	}
+	if got := md.Doc.Source(); !strings.Contains(got, "![](") {
+		t.Fatalf("picture paste did not insert Markdown:\n%s", got)
+	}
+	md.Doc.Undo()
+	if got := md.Doc.Source(); got != before {
+		t.Fatalf("one undo did not remove the whole picture paste: %q", got)
+	}
+}
+
+func TestDualModeWysiwygPasteUsesRichCaret(t *testing.T) {
+	controller := testController(t)
+	key := controller.ActiveKey()
+	md := controller.Document(key)
+	if md == nil {
+		t.Fatal("active draft missing")
+	}
+	const before = "# Dual\n\nleft right\n"
+	if err := md.Doc.ReplaceSource(0, len(md.Doc.Source()), before); err != nil {
+		t.Fatal(err)
+	}
+	controller.SplitDual()
+	session, err := controller.EnsureSource(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.BindSource(key, nil); err != nil {
+		t.Fatal(err)
+	}
+	session.State.SetSelections(editor.Selection{Anchor: 0, Head: 0})
+
+	win := controller.App().ActiveWindow()
+	if win == nil || win.ActiveTab() == nil {
+		t.Fatal("dual-mode window missing")
+	}
+	tab := win.ActiveTab()
+	richPane := ""
+	for _, paneID := range tab.Root.PaneIDs() {
+		if leaf := tab.Leaf(paneID); leaf != nil && leaf.Mode == shell.PaneWYSIWYG {
+			richPane = leaf.PaneID
+			break
+		}
+	}
+	if richPane == "" {
+		t.Fatal("dual mode has no WYSIWYG pane")
+	}
+	if err := controller.App().FocusPane(win.ID, tab.ID, richPane); err != nil {
+		t.Fatal(err)
+	}
+	caret := strings.Index(before, "right")
+	point := richtext.SourcePoint{Offset: caret, Affinity: richtext.BoundaryDownstream}
+	md.Doc.SetSourceSelection(richtext.SourceSelection{Anchor: point, Caret: point})
+
+	docKey, mode := controller.activePane()
+	if docKey != key || mode != shell.PaneWYSIWYG {
+		t.Fatalf("active pane = %q %v, want the WYSIWYG half", docKey, mode)
+	}
+	controller.clipboard = &fakeClipboard{
+		formats: []transfer.Format{transfer.PNG},
+		image:   controllerTestPNG(t, 3, 2),
+	}
+	if !controller.HandleImagePasteKey(docKey, mode, ui.KeyV, ui.Cmd) {
+		t.Fatal("picture paste was not handled")
+	}
+	after := md.Doc.Source()
+	inserted := strings.Index(after, "![](")
+	if inserted != caret {
+		t.Fatalf("picture inserted at %d, want the WYSIWYG caret %d:\n%s", inserted, caret, after)
+	}
+	if got := session.Buffer.String(); got != after {
+		t.Fatalf("Source Mode buffer did not follow the WYSIWYG paste:\n%s", got)
+	}
+}
+
+func TestImageSourcePrunedOnTabClose(t *testing.T) {
+	controller := testController(t)
+	key := controller.ActiveKey()
+	source := controller.ImageSource(key)
+	if source == nil {
+		t.Fatal("active draft has no image source")
+	}
+	tab := controller.ActiveTab()
+	if tab == nil {
+		t.Fatal("active tab missing")
+	}
+	controller.CloseTab(tab.ID)
+	controller.mu.Lock()
+	_, cached := controller.images[key]
+	controller.mu.Unlock()
+	if cached {
+		t.Fatalf("image source for closed tab %q survived pruning", key)
+	}
+	result := source.LoadImage(richtext.ImageRequest{URL: "closed.png"}, nil)
+	if result.Status != richtext.ImageFailed || result.Err == nil ||
+		!strings.Contains(result.Err.Error(), "closed") {
+		t.Fatalf("pruned image source is still open: %+v", result)
+	}
+}
+
+func TestDocumentImageSourceDecodesEscapedLocalPath(t *testing.T) {
+	dir := t.TempDir()
+	const name = "图表 with space.png"
+	if err := os.WriteFile(filepath.Join(dir, name), controllerTestPNG(t, 7, 3), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	source := newDocumentImageSource(dir, nil, nil)
+	t.Cleanup(func() { _ = source.Close() })
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		result := source.LoadImage(richtext.ImageRequest{URL: url.PathEscape(name)}, nil)
+		switch result.Status {
+		case richtext.ImageReady:
+			if result.Width != 7 || result.Height != 3 {
+				t.Fatalf("escaped local picture size = %dx%d", result.Width, result.Height)
+			}
+			return
+		case richtext.ImageFailed:
+			t.Fatalf("escaped local picture failed to load: %v", result.Err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("escaped local picture did not load: %v", result.Status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestSaveAsRejectsOpenTargetBeforeStaging(t *testing.T) {
+	controller := testController(t)
+	target := filepath.Join(t.TempDir(), "existing.md")
+	const original = "# Existing\n"
+	if err := os.WriteFile(target, []byte(original), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.OpenPath(target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := controller.NewTab(); err != nil {
+		t.Fatal(err)
+	}
+	key := controller.ActiveKey()
+	md := controller.Document(key)
+	if md == nil {
+		t.Fatal("active draft missing")
+	}
+	result, err := assets.SaveBytes("", key, controller.stateDir, controller.Config().ImageAssetPolicy,
+		controllerTestPNG(t, 2, 2), ".png", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := "![](" + result.MarkdownPath + ")\n"
+	if err := md.Doc.ReplaceSource(0, len(md.Doc.Source()), source); err != nil {
+		t.Fatal(err)
+	}
+	controller.MarkEdited(key)
+	if err := controller.SaveActiveAs(target); !errors.Is(err, shell.ErrDocExists) {
+		t.Fatalf("save-as over an open document = %v, want ErrDocExists", err)
+	}
+	if data, err := os.ReadFile(target); err != nil || string(data) != original {
+		t.Fatalf("conflicting target changed to %q, %v", data, err)
+	}
+	if _, err := os.Stat(result.Path); err != nil {
+		t.Fatalf("conflicting save moved the draft picture: %v", err)
+	}
+	if !md.Draft() {
+		t.Fatal("conflicting save turned the draft into a saved document")
+	}
+}
+
+func TestFailedSaveAsRestoresDraftImageSource(t *testing.T) {
+	controller := testController(t)
+	key := controller.ActiveKey()
+	md := controller.Document(key)
+	if md == nil {
+		t.Fatal("active draft missing")
+	}
+	result, err := assets.SaveBytes("", key, controller.stateDir, controller.Config().ImageAssetPolicy,
+		controllerTestPNG(t, 2, 2), ".png", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := "# Draft\n\n![](" + result.MarkdownPath + ")\n"
+	if err := md.Doc.ReplaceSource(0, len(md.Doc.Source()), source); err != nil {
+		t.Fatal(err)
+	}
+	controller.MarkEdited(key)
+	controller.SplitDual()
+	session, err := controller.EnsureSource(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.BindSource(key, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	target := filepath.Join(t.TempDir(), "unwritable-target")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := controller.SaveActiveAs(target); err == nil {
+		t.Fatal("save-as over an existing directory unexpectedly succeeded")
+	}
+	if !md.Draft() || controller.ActiveKey() != key {
+		t.Fatalf("failed save-as committed the draft: draft=%t key=%q", md.Draft(), controller.ActiveKey())
+	}
+	if got := md.Doc.Source(); got != source {
+		t.Fatalf("failed save-as did not restore the draft source:\n%s", got)
+	}
+	if got := session.Buffer.String(); got != source {
+		t.Fatalf("failed save-as did not restore Source Mode:\n%s", got)
+	}
+	if _, err := os.Stat(result.Path); err != nil {
+		t.Fatalf("failed save-as lost the staged picture: %v", err)
+	}
+	targetCopy := filepath.Join(filepath.Dir(target), "assets", filepath.Base(result.Path))
+	if _, err := os.Stat(targetCopy); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("failed save-as left a copied picture behind: %v", err)
+	}
+	if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		t.Fatalf("failed save-as changed the conflicting directory: %v, %v", info, err)
+	}
+	valid := filepath.Join(filepath.Dir(target), "valid.md")
+	if err := controller.SaveActiveAs(valid); err != nil {
+		t.Fatalf("retry save-as: %v", err)
+	}
+	saved, err := os.ReadFile(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(saved), "draft-assets") || !strings.Contains(string(saved), "![](assets/") {
+		t.Fatalf("retry did not migrate the draft image:\n%s", saved)
+	}
+	migrated := filepath.Join(filepath.Dir(valid), "assets", filepath.Base(result.Path))
+	if _, err := os.Stat(migrated); err != nil {
+		t.Fatalf("retry migration: %v", err)
+	}
+	canonical, err := shell.CanonicalPath(valid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if md.Draft() || controller.ActiveKey() != canonical {
+		t.Fatalf("retry did not commit the draft: draft=%t key=%q", md.Draft(), controller.ActiveKey())
+	}
+}
+
+type fakeClipboard struct {
+	formats    []transfer.Format
+	image      []byte
+	imageReads int
+}
+
+func (f *fakeClipboard) Formats() []transfer.Format { return f.formats }
+
+func (f *fakeClipboard) ReadFormat(format transfer.Format) ([]byte, error) {
+	if format == transfer.PNG {
+		f.imageReads++
+		if f.image != nil {
+			return f.image, nil
+		}
+	}
+	return nil, transfer.ErrFormat
+}
+
+func TestPasteImageGuardRespectsTextPriority(t *testing.T) {
+	app, _, tester := mountRenderedApp(t, 1200, 800, nil)
+	controller := app.ctrl
+	tester.Frame()
+	if err := tester.Focus("Typography & Writing"); err != nil {
+		t.Fatal(err)
+	}
+	data := controllerTestPNG(t, 6, 4)
+	imageOnly := &fakeClipboard{formats: []transfer.Format{transfer.PNG}, image: data}
+	controller.clipboard = imageOnly
+	key := controller.ActiveKey()
+	tester.Key(ui.Cmd, ui.KeyV)
+	tester.Frame()
+	md := controller.Document(key)
+	if md == nil {
+		t.Fatal("active draft missing")
+	}
+	source := md.Doc.Source()
+	if !strings.Contains(source, "![](") {
+		t.Fatalf("picture paste did not insert Markdown:\n%s", source)
+	}
+	if imageOnly.imageReads != 1 {
+		t.Fatalf("clipboard picture reads = %d, want 1", imageOnly.imageReads)
+	}
+	if count := countDraftAssets(t, controller.stateDir); count == 0 {
+		t.Fatal("pasted picture was not staged under draft-assets")
+	}
+
+	if _, err := controller.NewTab(); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if err := tester.Focus("Typography & Writing"); err != nil {
+		t.Fatal(err)
+	}
+	withText := &fakeClipboard{formats: []transfer.Format{transfer.PNG, transfer.Text}, image: data}
+	controller.clipboard = withText
+	tester.SetClipboard("hello from text")
+	textKey := controller.ActiveKey()
+	tester.Key(ui.Cmd, ui.KeyV)
+	tester.Frame()
+	textDoc := controller.Document(textKey)
+	if textDoc == nil {
+		t.Fatal("text-priority draft missing")
+	}
+	textSource := textDoc.Doc.Source()
+	if !strings.Contains(textSource, "hello from text") {
+		t.Fatalf("native text paste did not run:\n%s", textSource)
+	}
+	if strings.Contains(textSource, "![](") {
+		t.Fatalf("image paste took priority over text:\n%s", textSource)
+	}
+	if withText.imageReads != 0 {
+		t.Fatalf("clipboard picture read %d times despite text", withText.imageReads)
+	}
+}
+
+func countDraftAssets(t *testing.T, stateDir string) int {
+	t.Helper()
+	count := 0
+	root := filepath.Join(stateDir, "draft-assets")
+	if err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !entry.IsDir() {
+			count++
+		}
+		return nil
+	}); err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	return count
 }

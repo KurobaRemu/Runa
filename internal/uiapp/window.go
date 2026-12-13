@@ -25,6 +25,7 @@ type AppOptions struct {
 	CaptureDir            string
 	ExitAfter, ForceLight bool
 }
+
 type App struct {
 	mu                sync.Mutex
 	hosts             map[string]*windowHost
@@ -51,6 +52,7 @@ type App struct {
 	frames            atomic.Int64
 	subs              []func()
 }
+
 type windowHost struct {
 	*App
 	id                 string
@@ -96,12 +98,14 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 	ctrl.SetPostUI(a.updateFor)
 	return a
 }
+
 func pairFor(cfg settings.Settings) theme.Pair {
 	pair := theme.DefaultPair()
 	if light, ok := theme.ByID(cfg.LightTheme); ok { pair.Light = light }
 	if dark, ok := theme.ByID(cfg.DarkTheme); ok { pair.Dark = dark }
 	return pair
 }
+
 func (a *App) hostsList() []*windowHost {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -111,6 +115,7 @@ func (a *App) hostsList() []*windowHost {
 }
 	return hosts
 }
+
 func (h *windowHost) bump(sig *ui.Signal[int]) {
 	run := func() {
 		if sig == h.layoutRev { h.reconcileFind() }
@@ -119,13 +124,17 @@ func (h *windowHost) bump(sig *ui.Signal[int]) {
 	if h.win != nil { h.win.Update(run); return }
 	run()
 }
+
 func (a *App) bumpLayout() { for _, host := range a.hostsList() { host.bump(host.layoutRev) } }
+
 func (a *App) bumpMeta() { for _, host := range a.hostsList() { host.bump(host.metaRev) } }
+
 func (a *App) bumpGit() {
 	for _, host := range a.hostsList() {
 		host.bump(host.gitRev)
 	}
 }
+
 func (a *App) newHost(id string) *windowHost {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -147,6 +156,7 @@ func (a *App) newHost(id string) *windowHost {
 	a.hosts[id] = host
 	return host
 }
+
 func (a *App) openHost(id string) *windowHost {
 	host := a.newHost(id)
 	if host.win != nil || a.ctrl.App().Window(id) == nil { return host }
@@ -168,6 +178,7 @@ func (a *App) openHost(id string) *windowHost {
 	host.syncNative(a.ctrl.App().Window(id))
 	return host
 }
+
 func (a *App) windowClosed(id string) {
 	a.mu.Lock()
 	host := a.hosts[id]
@@ -177,6 +188,7 @@ func (a *App) windowClosed(id string) {
 	if host != nil { host.cancelPaletteSearch(); host.closeFinders() }
 	_ = a.ctrl.CloseWindow(id)
 }
+
 func (a *App) syncWindows() {
 	wanted := map[string]bool{}
 	for _, win := range a.ctrl.Snapshot() {
@@ -195,6 +207,7 @@ func (a *App) syncWindows() {
 	a.mu.Unlock()
 	for _, host := range stale { if host.win != nil { host.win.Close() } }
 }
+
 func (a *App) activeHost() *windowHost {
 	id := a.ctrl.App().ActiveWindowID()
 	a.mu.Lock()
@@ -205,7 +218,9 @@ func (a *App) activeHost() *windowHost {
 }
 	return nil
 }
+
 func (a *App) window() *mygo.Window { a.mu.Lock(); defer a.mu.Unlock(); return a.win }
+
 func (a *App) updateFor(key string, fn func()) {
 	id := a.ctrl.WindowForKey(key)
 	a.mu.Lock()
@@ -223,17 +238,23 @@ func (a *App) updateFor(key string, fn func()) {
 		host.ctx.Post(fn)
 	}
 }
+
 func (a *App) Show() {
 	mygo.App.SetMenu(a.buildMenu())
 	a.EnsureWindow()
 }
+
 func (a *App) EnsureWindow() {
 	if len(a.ctrl.Snapshot()) == 0 { _, _ = a.ctrl.NewWindow() }
 	a.syncWindows()
 }
+
 func (h *windowHost) view() {
-	h.ctx = ui.Current()
-	h.ctx.SetTheme(h.theme.ToUITheme())
+	ctx := ui.Current()
+	h.App.mu.Lock()
+	h.ctx = ctx
+	h.App.mu.Unlock()
+	ctx.SetTheme(h.theme.ToUITheme())
 	h.loop = ui.OnFrame(h.onFrame)
 	win := h.ctrl.App().Window(h.id)
 	if win == nil {
@@ -246,14 +267,19 @@ func (h *windowHost) view() {
 	ui.Dynamic(func() {
 		_ = h.layoutRev.Get()
 		h.editors = map[string]ui.Element{}
-		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip)).Children(func() {
-			if win.Sidebar.Visible { h.sidebar(win) }
+		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip)).
+			OnFileDrop(func(files []string) { h.ctrl.HandleFileDrop(files) }).Children(func() {
+			if win.Sidebar.Visible {
+				h.sidebar(win)
+			}
 			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.Height(style.Fill),
 				style.Background(h.canvasColor())).Children(func() { h.topBar(win); h.workspaceZ(win) })
 		})
 	})
 }
+
 func (a *App) canvasColor() func() style.Color { return func() style.Color { return a.pal.Get().Canvas } }
+
 func (a *App) sidebarColor() func() style.Color {
 	return func() style.Color {
 		p := a.pal.Get()
@@ -263,11 +289,14 @@ func (a *App) sidebarColor() func() style.Color {
 		return p.SidebarOverlayTint
 	}
 }
+
 func (a *App) docFor(win *shell.WindowState) *shell.ManagedDoc {
 	if win == nil || win.ActiveTab() == nil || win.ActiveTab().FocusedLeaf() == nil { return nil }
 	return a.ctrl.Document(win.ActiveTab().FocusedLeaf().DocKey)
 }
+
 func (h *windowHost) activeDoc(win *shell.WindowState) *shell.ManagedDoc { return h.App.docFor(win) }
+
 func (h *windowHost) topBar(win *shell.WindowState) {
 	tabs := len(win.Tabs) > 1 || !h.ctrl.Config().HideSingleTabBar
 	ui.ZStack().Style(style.Width(style.Fill), style.Height(h.titleBarHeight()), style.Shrink(0),
@@ -321,6 +350,7 @@ func (h *windowHost) syncNative(win *shell.WindowState) {
 		h.win.SetRepresentedFile("")
 	}
 }
+
 func (h *windowHost) singleTitle(win *shell.WindowState) {
 	key := ""
 	if tab := win.ActiveTab(); tab != nil {
@@ -358,6 +388,7 @@ func (h *windowHost) singleTitle(win *shell.WindowState) {
 		})
 	})
 }
+
 func (h *windowHost) tabStrip(win *shell.WindowState) {
 	left := func() float32 { return 10 }
 	if !win.Sidebar.Visible {
@@ -374,6 +405,7 @@ func (h *windowHost) tabStrip(win *shell.WindowState) {
 	})
 	})
 }
+
 func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, active bool) {
 	key := h.ctrl.firstKey(tab)
 	if leaf := tab.FocusedLeaf(); leaf != nil {
@@ -437,7 +469,9 @@ func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, active
 	})
 	})
 }
+
 func (h *windowHost) closeTab(id string) { h.ctrl.CloseTabIn(h.id, id); h.syncWindows() }
+
 func (h *windowHost) startTitleEdit(win *shell.WindowState, key string, md *shell.ManagedDoc) {
 	if h.renaming.Peek() { return }
 	if md == nil || key == "" {
@@ -451,12 +485,15 @@ func (h *windowHost) startTitleEdit(win *shell.WindowState, key string, md *shel
 	}
 	h.beginRename(key, h.ctrl.Title(win.ActiveTab()))
 }
+
 func (h *windowHost) beginRename(key, title string) {
 	h.renameKey.Set(key)
 	h.rename.Set(title)
 	h.renaming.Set(true)
 }
+
 func (h *windowHost) cancelRename() { h.renaming.Set(false) }
+
 func (h *windowHost) renameField() {
 	input := ui.TextInput(h.rename).Placeholder(i18n.T(h.ctrl.Language(), i18n.DialogRename)).
 		OnSubmit(h.commitRename).OnTextKey(func(key ui.TextKey) bool {
@@ -469,6 +506,7 @@ func (h *windowHost) renameField() {
 	input.AutoFocus().Style(style.Width(160), style.Height(22), style.FontSize(12.5), style.Padding(0, 6, 0, 6),
 		style.Radius(h.metrics.RadiusInner), style.Background(func() style.Color { return h.pal.Get().Surface }))
 }
+
 func (h *windowHost) commitRename() {
 	name, key := strings.TrimSpace(h.rename.Get()), h.renameKey.Get()
 	h.renaming.Set(false)
@@ -476,12 +514,14 @@ func (h *windowHost) commitRename() {
 		_ = h.ctrl.RenameSavedFile(key, name)
 	}
 }
+
 func (h *windowHost) collapsedChrome() {
 	ui.Row().Style(style.Position(style.Absolute), style.Left(h.chromeLeft(10, 10)), style.Top(0), style.Bottom(0),
 		style.Align(style.Center)).Children(func() {
 		h.iconButton(iconSidebar, i18n.ToolbarToggleSidebar, 16, 13, func() { h.ctrl.ToggleSidebarIn(h.id) })
 	})
 }
+
 func (h *windowHost) topActions(win *shell.WindowState) {
 	ui.Dynamic(func() {
 		_ = h.metaRev.Get()
@@ -508,9 +548,11 @@ func (h *windowHost) topActions(win *shell.WindowState) {
 		})
 	})
 }
+
 func (a *App) iconButton(icon *ui.SVG, key i18n.Key, w, h float32, fn func()) {
 	a.iconButtonSelected(icon, key, w, h, false, fn)
 }
+
 func (a *App) iconButtonSelected(icon *ui.SVG, key i18n.Key, w, h float32, selected bool, fn func()) {
 	tip := i18n.T(a.ctrl.Language(), key)
 	b := ui.ButtonBase().Label(tip).Tooltip(tip).OnClick(fn).KeepFocus().Style(style.Width(26), style.Height(24),
@@ -534,6 +576,7 @@ func (a *App) iconButtonSelected(icon *ui.SVG, key i18n.Key, w, h float32, selec
 			style.Hover(style.TextColor(style.Palette.Text)))
 	})
 }
+
 func (h *windowHost) workspaceZ(win *shell.WindowState) {
 	ui.ZStack().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
@@ -556,15 +599,18 @@ func (h *windowHost) workspaceZ(win *shell.WindowState) {
 		ui.Dynamic(func() { if h.cliOpen.Get() { h.cliOverlay() } })
 	})
 }
+
 func (h *windowHost) postUI(fn func()) {
 	if h.win != nil { h.win.Update(fn); return }
 	if h.ctx != nil { h.ctx.Post(fn); return }
 	fn()
 }
+
 func (h *windowHost) overlayOpen() bool {
 	return h.renaming.Peek() || h.paletteOpen.Peek() || h.findOpen.Peek() || h.statsOpen.Peek() || h.cliOpen.Peek() ||
 		h.treeRenameRel.Peek() != ""
 }
+
 func (h *windowHost) focusActiveEditor() {
 	win := h.ctrl.App().Window(h.id)
 	if win == nil { win = h.ctrl.App().ActiveWindow() }
@@ -573,6 +619,7 @@ func (h *windowHost) focusActiveEditor() {
 		if ed, ok := h.editors[leaf.PaneID]; ok { ed.Focus() }
 	}
 }
+
 func (a *App) toggleTheme() {
 	target := a.pair.Dark
 	if a.theme.Dark {
@@ -580,6 +627,7 @@ func (a *App) toggleTheme() {
 }
 	a.startTransition(target)
 }
+
 func (a *App) startTransition(target theme.Theme) {
 	if a.theme.ID == target.ID { return }
 	reduce := false
@@ -596,6 +644,7 @@ func (a *App) startTransition(target theme.Theme) {
 	}
 	for _, host := range a.hostsList() { if host.loop != nil { host.loop.Start() } }
 }
+
 func (a *App) setNativeTheme(target theme.Theme) {
 	native := false
 	for _, host := range a.hostsList() {
@@ -608,6 +657,7 @@ func (a *App) setNativeTheme(target theme.Theme) {
 }
 	mygo.Theme.SetSource(mygo.ThemeLight)
 }
+
 func (a *App) finishTransition() {
 	if a.tr == nil { return }
 	tr, done := a.tr, a.trDone
@@ -620,6 +670,7 @@ func (a *App) finishTransition() {
 		close(done)
 }
 }
+
 func (a *App) onFrame(f ui.Frame) bool {
 	a.frames.Add(1)
 	if a.tr == nil {
@@ -638,6 +689,7 @@ func (a *App) onFrame(f ui.Frame) bool {
 	}
 	return true
 }
+
 func (a *App) applyTheme(t theme.Theme) {
 	a.mu.Lock()
 	a.theme = t
@@ -653,14 +705,18 @@ func (a *App) applyTheme(t theme.Theme) {
 	if prefsCtx != nil { prefsCtx.SetTheme(t.ToUITheme()) }
 	a.bumpMeta()
 }
+
 func (a *App) WaitTransition() <-chan struct{} {
 	if a.trDone != nil { return a.trDone }
 	done := make(chan struct{})
 	close(done)
 	return done
 }
+
 func (a *App) Controller() *Controller { return a.ctrl }
+
 func (a *App) Focus() { if host := a.activeHost(); host != nil && host.win != nil { host.win.Focus() } }
+
 func (a *App) Close() {
 	a.mu.Lock()
 	prefs := a.prefsWin
@@ -674,6 +730,7 @@ func (a *App) Close() {
 	a.subs = nil
 	_ = a.ctrl.Close()
 }
+
 func (a *App) buildMenu() *mygo.Menu {
 	zh := a.ctrl.Language() == i18n.LangZH
 	installLabel := i18n.T(a.ctrl.Language(), i18n.InstallCLI)
@@ -725,6 +782,7 @@ func (a *App) buildMenu() *mygo.Menu {
 			Click: func(*mygo.MenuItem, *mygo.Window) { a.openTour() }}}})
 	return mygo.NewMenu(menus)
 }
+
 func (a *App) menuCommand(id keymap.CommandID, zh bool) *mygo.MenuItem {
 	cmd, _ := keymap.Default().Command(id)
 	label := cmd.Title
@@ -734,6 +792,7 @@ func (a *App) menuCommand(id keymap.CommandID, zh bool) *mygo.MenuItem {
 	return &mygo.MenuItem{ID: string(id), Label: label, Accelerator: accelerator(id),
 		Click: func(*mygo.MenuItem, *mygo.Window) { a.command(id) }}
 }
+
 func (a *App) menuAlternate(id keymap.CommandID, acc string) *mygo.MenuItem {
 	cmd, _ := keymap.Default().Command(id)
 	label := cmd.Title
@@ -743,12 +802,14 @@ func (a *App) menuAlternate(id keymap.CommandID, acc string) *mygo.MenuItem {
 	return &mygo.MenuItem{Label: label, Accelerator: acc, Hidden: true,
 		Click: func(*mygo.MenuItem, *mygo.Window) { a.command(id) }}
 }
+
 func accelerator(id keymap.CommandID) string {
 	text := strings.NewReplacer("⌘", "CmdOrCtrl+", "⌃", "Ctrl+", "⌥", "Alt+", "⇧", "Shift+").
 		Replace(keymap.Default().FormatCommand(id))
 	if strings.HasSuffix(text, "++") { text = strings.TrimSuffix(text, "+") + "Plus" } else if strings.HasSuffix(text, "+") { text += "Plus" }
 	return text
 }
+
 func (a *App) command(id keymap.CommandID) {
 	switch id {
 	case keymap.CmdNewTab:
@@ -817,6 +878,7 @@ func (a *App) command(id keymap.CommandID) {
 		a.openPreferences()
 	}
 }
+
 func (a *App) zoom(direction int) {
 	cfg := a.ctrl.Config()
 	if direction == 1 { cfg.FontSize = min(cfg.FontSize+1, 24) } else if direction == -1 { cfg.FontSize = max(cfg.FontSize-1, 12) } else { cfg.FontSize = 16 }
@@ -826,16 +888,19 @@ func (a *App) zoom(direction int) {
 	a.refreshSourceSessions()
 	a.bumpLayout()
 }
+
 func (a *App) parent() *mygo.Window {
 	if host := a.activeHost(); host != nil {
 		return host.win
 	}
 	return nil
 }
+
 func (a *App) OpenPath(path string) {
 	_ = a.ctrl.OpenPath(path)
 	a.syncWindows()
 }
+
 func (a *App) openFile() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.parent(), Title: i18n.T(a.ctrl.Language(), i18n.CommandOpenFile),
 		Multiple: true, Filters: []mygo.FileFilter{{Name: i18n.T(a.ctrl.Language(), i18n.CommandOpenFile), Extensions: []string{"md", "markdown", "mdown", "txt"}}}})
@@ -846,6 +911,7 @@ func (a *App) openFile() {
 	}
 	a.syncWindows()
 }
+
 func (a *App) openFolder() {
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.parent(), Title: i18n.T(a.ctrl.Language(), i18n.CommandOpenFolder), Directory: true})
 	if err == nil && len(paths) > 0 {
@@ -853,6 +919,7 @@ func (a *App) openFolder() {
 }
 	a.syncWindows()
 }
+
 func (a *App) saveAs(old string) (string, error) {
 	def := "Untitled.md"
 	if old != "" && !shell.IsDraftKey(old) {
@@ -861,4 +928,5 @@ func (a *App) saveAs(old string) (string, error) {
 	return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: a.parent(), Title: i18n.T(a.ctrl.Language(), i18n.CommandSaveAs), DefaultPath: def,
 		Filters: []mygo.FileFilter{{Name: i18n.T(a.ctrl.Language(), i18n.CommandSaveAs), Extensions: []string{"md", "markdown", "mdown"}}}})
 }
+
 func cssColor(c style.Color) string { return fmt.Sprintf("rgba(%d, %d, %d, %.4f)", c.R, c.G, c.B, float64(c.A)/255) }
