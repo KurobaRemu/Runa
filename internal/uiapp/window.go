@@ -73,6 +73,7 @@ type App struct {
 	confirmUnsavedFn  func(parent *mygo.Window, target DirtyCloseTarget) UnsavedChoice
 	saveAsHook        func(key string) (string, error)
 	closing           atomic.Bool
+	confirming        atomic.Bool
 	offBeforeQuit     func()
 	offQuitCanceled   func()
 }
@@ -82,6 +83,7 @@ type windowHost struct {
 	id                 string
 	win                *mygo.Window
 	allowClose         atomic.Bool
+	confirming         atomic.Bool
 	ctx                *ui.Context
 	loop               *ui.FrameLoop
 	layoutRev, metaRev *ui.Signal[int]
@@ -1299,6 +1301,10 @@ func (a *App) saveAs(old string) (string, error) {
 }
 
 func (a *App) confirmCloseTargets(host *windowHost, targets []DirtyCloseTarget) bool {
+	guard := &a.confirming
+	if host != nil { guard = &host.confirming }
+	if !guard.CompareAndSwap(false, true) { return false }
+	defer guard.Store(false)
 	var parent *mygo.Window
 	if host != nil { parent = host.win }
 	for _, target := range targets {

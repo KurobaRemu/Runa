@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/keymap"
@@ -632,5 +633,522 @@ func TestUnsavedCloseCopyAndButtonMapping(t *testing.T) {
 		if got := unsavedChoiceFromButton(button); got != UnsavedCancel {
 			t.Fatalf("button %d = %v, want Cancel", button, got)
 		}
+	}
+}
+
+func TestUnsavedCloseReentrantEntriesBlocked(t *testing.T) {
+	type capture struct {
+		windowOpen     bool
+		tabCount       int
+		dirtyTabOpen   bool
+		cleanTabOpen   bool
+		dirtyDoc       bool
+		eventPrevented bool
+	}
+	tests := []struct {
+		name           string
+		wantPrevented  bool
+		postCloseClean bool
+		reenter        func(app *App, host *windowHost, cleanTabID string, cap *capture)
+	}{
+		{
+			name: "cmdW",
+			reenter: func(app *App, _ *windowHost, _ string, _ *capture) {
+				app.dispatchCommand(keymap.CmdClosePaneOrTab)
+			},
+		},
+		{
+			name: "cmdShiftW",
+			reenter: func(app *App, _ *windowHost, _ string, _ *capture) {
+				app.dispatchCommand(keymap.CmdCloseWindow)
+			},
+		},
+		{
+			name:           "closeTabClean",
+			postCloseClean: true,
+			reenter: func(_ *App, host *windowHost, cleanTabID string, _ *capture) {
+				host.closeTab(cleanTabID)
+			},
+		},
+		{
+			name:          "handleWindowClose",
+			wantPrevented: true,
+			reenter: func(app *App, host *windowHost, _ string, cap *capture) {
+				ev := &mygo.CloseEvent{}
+				app.handleWindowClose(host, ev)
+				cap.eventPrevented = ev.DefaultPrevented()
+				if !cap.eventPrevented {
+					app.windowClosed(host.id)
+				}
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			cleanPath := writeTestMarkdown(t, dir, "clean.md", "clean\n")
+			dirtyPath := writeTestMarkdown(t, dir, "dirty.md", "old\n")
+
+			var (
+				app        *App
+				ctrl       *Controller
+				host       *windowHost
+				calls      *[]DirtyCloseTarget
+				cleanTabID string
+				dirtyTabID string
+				dirtyKey   string
+			)
+			var reentered atomic.Bool
+			var cap capture
+			choice := func(DirtyCloseTarget) UnsavedChoice {
+				if reentered.CompareAndSwap(false, true) {
+					tc.reenter(app, host, cleanTabID, &cap)
+					if win := ctrl.App().Window(host.id); win != nil {
+						cap.windowOpen = true
+						cap.tabCount = len(win.Tabs)
+						cap.dirtyTabOpen = tabByID(win, dirtyTabID) != nil
+						cap.cleanTabOpen = tabByID(win, cleanTabID) != nil
+					}
+					if doc := ctrl.Document(dirtyKey); doc != nil && doc.Dirty() {
+						cap.dirtyDoc = true
+					}
+					return UnsavedCancel
+				}
+				return UnsavedDiscard
+			}
+			app, ctrl, host, calls = newCloseConfirmApp(t, choice, func(string) (string, error) {
+				return "", errors.New("unexpected save-as")
+			})
+			if err := ctrl.OpenPath(cleanPath); err != nil {
+				t.Fatal(err)
+			}
+			cleanWin := ctrl.App().ActiveWindow()
+			if cleanWin == nil {
+				t.Fatal("no active window after opening clean tab")
+			}
+			cleanTabID = cleanWin.ActiveTabID
+			if err := ctrl.OpenPath(dirtyPath); err != nil {
+				t.Fatal(err)
+			}
+			win := ctrl.App().ActiveWindow()
+			if win == nil {
+				t.Fatal("no active window after opening dirty tab")
+			}
+			if len(win.Tabs) != 2 || win.ActiveTabID == cleanTabID {
+				t.Fatalf("fixture tabs = %d, active=%q clean=%q", len(win.Tabs), win.ActiveTabID, cleanTabID)
+			}
+			dirtyTabID = win.ActiveTabID
+			dirtyKey = ctrl.ActiveKey()
+			editTestDoc(t, ctrl, dirtyKey, "new\n")
+
+			app.dispatchCommand(keymap.CmdClosePaneOrTab)
+
+			if len(*calls) != 1 {
+				t.Fatalf("confirmation calls = %d, want 1", len(*calls))
+			}
+			if !cap.windowOpen || cap.tabCount != 2 || !cap.dirtyTabOpen || !cap.cleanTabOpen || !cap.dirtyDoc {
+				t.Fatalf("re-entrant close mutated window during confirmation: %+v", cap)
+			}
+			if tc.wantPrevented && !cap.eventPrevented {
+				t.Fatal("re-entrant window close was not prevented")
+			}
+			if host.confirming.Load() || app.confirming.Load() {
+				t.Fatal("close guard remained held after confirmation")
+			}
+			if host.allowClose.Load() {
+				t.Fatal("re-entrant close marked the window allowed to close")
+			}
+			gotWin := ctrl.App().Window(host.id)
+			if gotWin == nil || tabByID(gotWin, dirtyTabID) == nil || tabByID(gotWin, cleanTabID) == nil {
+				t.Fatal("re-entrant close closed a tab or the window")
+			}
+			if doc := ctrl.Document(dirtyKey); doc == nil || !doc.Dirty() {
+				t.Fatal("dirty document lost its dirty state")
+			}
+			if got := readTestFile(t, dirtyPath); got != "old\n" {
+				t.Fatalf("dirty file changed to %q", got)
+			}
+			if got := readTestFile(t, cleanPath); got != "clean\n" {
+				t.Fatalf("clean file changed to %q", got)
+			}
+			if tc.postCloseClean {
+				host.closeTab(cleanTabID)
+				gotWin = ctrl.App().Window(host.id)
+				if gotWin == nil || tabByID(gotWin, cleanTabID) != nil {
+					t.Fatal("clean tab did not close after confirmation guard released")
+				}
+			}
+		})
+	}
+}
+
+func TestUnsavedCloseSaveAsReentryBlocked(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "saved.md")
+	var (
+		app          *App
+		ctrl         *Controller
+		host         *windowHost
+		calls        *[]DirtyCloseTarget
+		windowID     string
+		tabID        string
+		confirmCalls int
+		saveAsCalls  int
+		promptsInSA  int
+		reentered    bool
+		tabOpen      bool
+		docDirty     bool
+	)
+	choice := func(DirtyCloseTarget) UnsavedChoice {
+		confirmCalls++
+		if confirmCalls > 1 {
+			return UnsavedCancel
+		}
+		return UnsavedSave
+	}
+	saveAs := func(key string) (string, error) {
+		saveAsCalls++
+		reentered = true
+		app.dispatchCommand(keymap.CmdClosePaneOrTab)
+		promptsInSA = confirmCalls
+		win := ctrl.App().Window(windowID)
+		tabOpen = win != nil && tabByID(win, tabID) != nil
+		doc := ctrl.Document(key)
+		docDirty = doc != nil && doc.Dirty()
+		return out, nil
+	}
+	app, ctrl, host, calls = newCloseConfirmApp(t, choice, saveAs)
+	key := ctrl.ActiveKey()
+	win := ctrl.App().ActiveWindow()
+	if win == nil {
+		t.Fatal("no active window")
+	}
+	windowID, tabID = win.ID, win.ActiveTabID
+	editTestDoc(t, ctrl, key, "# reentry during save as\n")
+
+	app.dispatchCommand(keymap.CmdClosePaneOrTab)
+
+	if !reentered || saveAsCalls != 1 {
+		t.Fatalf("saveAs reentry=%v calls=%d, want invoked once", reentered, saveAsCalls)
+	}
+	if confirmCalls != 1 || promptsInSA != 1 || len(*calls) != 1 {
+		t.Fatalf("confirmation calls total=%d duringSaveAs=%d recorded=%d, want 1", confirmCalls, promptsInSA, len(*calls))
+	}
+	if !tabOpen || !docDirty {
+		t.Fatalf("re-entrant close mutated tab during save-as: tabOpen=%v dirty=%v", tabOpen, docDirty)
+	}
+	if got := readTestFile(t, out); got != "# reentry during save as\n" {
+		t.Fatalf("saved content = %q", got)
+	}
+	if ctrl.App().Window(windowID) != nil || ctrl.Document(key) != nil {
+		t.Fatal("save-and-close flow did not finish closing the tab")
+	}
+	if draftKeys(t, ctrl)[key] {
+		t.Fatal("save-and-close left a draft snapshot behind")
+	}
+	if host.confirming.Load() || app.confirming.Load() {
+		t.Fatal("close confirmation guard remained held")
+	}
+}
+
+func TestUnsavedCloseGuardReleasesAfterChoice(t *testing.T) {
+	tests := []struct {
+		name  string
+		first UnsavedChoice
+	}{
+		{"cancel", UnsavedCancel},
+		{"dontSave", UnsavedDiscard},
+		{"save", UnsavedSave},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			pathA := writeTestMarkdown(t, dir, "a.md", "a0\n")
+			pathB := writeTestMarkdown(t, dir, "b.md", "b0\n")
+			confirmCalls := 0
+			saveAsCalls := 0
+			choice := func(DirtyCloseTarget) UnsavedChoice {
+				confirmCalls++
+				if confirmCalls == 1 {
+					return tc.first
+				}
+				return UnsavedDiscard
+			}
+			saveAs := func(string) (string, error) {
+				saveAsCalls++
+				return "", errors.New("unexpected save-as")
+			}
+			app, ctrl, host, calls := newCloseConfirmApp(t, choice, saveAs)
+			if err := ctrl.OpenPath(pathA); err != nil {
+				t.Fatal(err)
+			}
+			if err := ctrl.OpenPath(pathB); err != nil {
+				t.Fatal(err)
+			}
+			win := ctrl.App().ActiveWindow()
+			if win == nil || len(win.Tabs) != 2 {
+				t.Fatal("fixture did not open two tabs")
+			}
+			winID := win.ID
+			tabA, tabB := win.Tabs[0].ID, win.Tabs[1].ID
+			keyA, keyB := win.Tabs[0].Root.DocKey, win.Tabs[1].Root.DocKey
+			editTestDoc(t, ctrl, keyA, "a1\n")
+			editTestDoc(t, ctrl, keyB, "b1\n")
+
+			app.dispatchCommand(keymap.CmdClosePaneOrTab)
+			if confirmCalls != 1 || len(*calls) != 1 {
+				t.Fatalf("first close confirmations = %d/%d, want 1", confirmCalls, len(*calls))
+			}
+			if host.confirming.Load() || app.confirming.Load() {
+				t.Fatal("guard remained held after first confirmation")
+			}
+			gotWin := ctrl.App().Window(winID)
+			switch tc.first {
+			case UnsavedCancel:
+				if gotWin == nil || len(gotWin.Tabs) != 2 || tabByID(gotWin, tabA) == nil || tabByID(gotWin, tabB) == nil {
+					t.Fatal("cancel did not keep both tabs open")
+				}
+				if doc := ctrl.Document(keyB); doc == nil || !doc.Dirty() {
+					t.Fatal("cancel cleared the active draft")
+				}
+				if got := readTestFile(t, pathB); got != "b0\n" {
+					t.Fatalf("cancel changed disk content to %q", got)
+				}
+			case UnsavedDiscard:
+				if gotWin == nil || len(gotWin.Tabs) != 1 || tabByID(gotWin, tabA) == nil || tabByID(gotWin, tabB) != nil {
+					t.Fatal("don't save did not close only the active tab")
+				}
+				if doc := ctrl.Document(keyB); doc != nil && doc.Dirty() {
+					t.Fatal("don't save left the discarded tab dirty")
+				}
+				if got := readTestFile(t, pathB); got != "b0\n" {
+					t.Fatalf("don't save changed disk content to %q", got)
+				}
+			case UnsavedSave:
+				if gotWin == nil || len(gotWin.Tabs) != 1 || tabByID(gotWin, tabA) == nil || tabByID(gotWin, tabB) != nil {
+					t.Fatal("save did not close only the active tab")
+				}
+				if got := readTestFile(t, pathB); got != "b1\n" {
+					t.Fatalf("saved content = %q", got)
+				}
+			}
+			if saveAsCalls != 0 {
+				t.Fatalf("saved file close opened Save As %d time(s)", saveAsCalls)
+			}
+
+			app.dispatchCommand(keymap.CmdClosePaneOrTab)
+			if confirmCalls != 2 || len(*calls) != 2 {
+				t.Fatalf("second close confirmations = %d/%d, want 2", confirmCalls, len(*calls))
+			}
+			if host.confirming.Load() || app.confirming.Load() {
+				t.Fatal("guard remained held after second confirmation")
+			}
+			gotWin = ctrl.App().Window(winID)
+			if tc.first == UnsavedCancel {
+				if (*calls)[1].Key != keyB {
+					t.Fatalf("second confirmation key = %q, want %q", (*calls)[1].Key, keyB)
+				}
+				if gotWin == nil || len(gotWin.Tabs) != 1 || tabByID(gotWin, tabA) == nil || tabByID(gotWin, tabB) != nil {
+					t.Fatal("second Cmd+W did not close the active tab after cancel")
+				}
+				if doc := ctrl.Document(keyA); doc == nil || !doc.Dirty() || doc.Doc.Source() != "a1\n" {
+					t.Fatal("second Cmd+W unexpectedly discarded the other tab")
+				}
+				if got := readTestFile(t, pathA); got != "a0\n" {
+					t.Fatalf("other tab disk content = %q, want a0", got)
+				}
+			} else {
+				if (*calls)[1].Key != keyA {
+					t.Fatalf("second confirmation key = %q, want %q", (*calls)[1].Key, keyA)
+				}
+				if gotWin != nil {
+					t.Fatal("second Cmd+W did not close the last tab/window")
+				}
+				if got := readTestFile(t, pathA); got != "a0\n" {
+					t.Fatalf("second Cmd+W changed disk content to %q", got)
+				}
+			}
+		})
+	}
+}
+
+func TestUnsavedCloseGuardIsPerWindow(t *testing.T) {
+	t.Run("nested confirmation", func(t *testing.T) {
+		ctrl := testController(t)
+		win1 := ctrl.App().ActiveWindow()
+		if win1 == nil {
+			t.Fatal("no initial window")
+		}
+		key1 := ctrl.ActiveKey()
+		editTestDoc(t, ctrl, key1, "window one\n")
+		win2, err := ctrl.NewWindow()
+		if err != nil {
+			t.Fatal(err)
+		}
+		key2 := ctrl.ActiveKey()
+		editTestDoc(t, ctrl, key2, "window two\n")
+		if key1 == key2 {
+			t.Fatalf("windows share draft key %q", key1)
+		}
+
+		var (
+			app         *App
+			host1       *windowHost
+			host2       *windowHost
+			order       []string
+			nestedEvent *mygo.CloseEvent
+			nested      bool
+		)
+		confirm := func(_ *mygo.Window, target DirtyCloseTarget) UnsavedChoice {
+			order = append(order, target.Key)
+			if target.Key == key1 && !nested {
+				nested = true
+				nestedEvent = &mygo.CloseEvent{}
+				app.handleWindowClose(host2, nestedEvent)
+			}
+			return UnsavedDiscard
+		}
+		app = NewApp(ctrl, AppOptions{ForceLight: true, Headless: true, ConfirmUnsaved: confirm,
+			SaveAs: func(string) (string, error) { return "", errors.New("unexpected save-as") }})
+		t.Cleanup(func() { app.Close() })
+		host1 = app.newHost(win1.ID)
+		host2 = app.newHost(win2.ID)
+
+		ev1 := &mygo.CloseEvent{}
+		app.handleWindowClose(host1, ev1)
+		if ev1.DefaultPrevented() {
+			t.Fatal("outer window close was prevented")
+		}
+		if nestedEvent == nil || nestedEvent.DefaultPrevented() {
+			t.Fatal("nested window confirmation was blocked")
+		}
+		if len(order) != 2 || order[0] != key1 || order[1] != key2 {
+			t.Fatalf("confirmation order = %v, want [%s %s]", order, key1, key2)
+		}
+		if !host1.allowClose.Load() || !host2.allowClose.Load() {
+			t.Fatal("nested window close did not finish confirmation")
+		}
+		if host1.confirming.Load() || host2.confirming.Load() {
+			t.Fatal("window guard remained held after nested confirmations")
+		}
+		app.windowClosed(win1.ID)
+		app.windowClosed(win2.ID)
+		if len(ctrl.Snapshot()) != 0 {
+			t.Fatalf("windows remain after nested close: %d", len(ctrl.Snapshot()))
+		}
+	})
+
+	t.Run("concurrent confirmation", func(t *testing.T) {
+		ctrl := testController(t)
+		win1 := ctrl.App().ActiveWindow()
+		if win1 == nil {
+			t.Fatal("no initial window")
+		}
+		win2, err := ctrl.NewWindow()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var enteredCount atomic.Int64
+		entered := make(chan struct{}, 2)
+		release := make(chan struct{})
+		confirm := func(_ *mygo.Window, _ DirtyCloseTarget) UnsavedChoice {
+			enteredCount.Add(1)
+			entered <- struct{}{}
+			<-release
+			return UnsavedCancel
+		}
+		app := NewApp(ctrl, AppOptions{ForceLight: true, Headless: true, ConfirmUnsaved: confirm,
+			SaveAs: func(string) (string, error) { return "", errors.New("unexpected save-as") }})
+		t.Cleanup(func() { app.Close() })
+		host1 := app.newHost(win1.ID)
+		host2 := app.newHost(win2.ID)
+
+		results := make(chan bool, 2)
+		targets := []DirtyCloseTarget{{Key: "synthetic", Title: "synthetic"}}
+		go func() { results <- app.confirmCloseTargets(host1, targets) }()
+		go func() { results <- app.confirmCloseTargets(host2, targets) }()
+
+		bothEntered := true
+	waitEntered:
+		for i := 0; i < 2; i++ {
+			select {
+			case <-entered:
+			case <-time.After(2 * time.Second):
+				bothEntered = false
+				break waitEntered
+			}
+		}
+		close(release)
+		allReturned := true
+	waitResults:
+		for i := 0; i < 2; i++ {
+			select {
+			case got := <-results:
+				if got {
+					allReturned = false
+				}
+			case <-time.After(2 * time.Second):
+				allReturned = false
+				break waitResults
+			}
+		}
+		if !bothEntered {
+			t.Fatalf("concurrent confirmations entered = %d, want 2", enteredCount.Load())
+		}
+		if !allReturned {
+			t.Fatal("concurrent confirmation did not return Cancel=false for both windows")
+		}
+		if enteredCount.Load() != 2 {
+			t.Fatalf("confirmation calls = %d, want 2", enteredCount.Load())
+		}
+		if host1.confirming.Load() || host2.confirming.Load() {
+			t.Fatal("window guard remained held after concurrent confirmations")
+		}
+		app.windowClosed(win1.ID)
+		app.windowClosed(win2.ID)
+	})
+}
+
+func TestUnsavedCloseNilHostGuardBlocksReentry(t *testing.T) {
+	var (
+		app         *App
+		calls       *[]DirtyCloseTarget
+		reentered   atomic.Bool
+		nestedEmpty bool
+		nestedDirty bool
+	)
+	choice := func(DirtyCloseTarget) UnsavedChoice {
+		if reentered.CompareAndSwap(false, true) {
+			nestedEmpty = app.confirmCloseTargets(nil, nil)
+			nestedDirty = app.confirmCloseTargets(nil, []DirtyCloseTarget{{Key: "nested", Title: "nested"}})
+		}
+		return UnsavedCancel
+	}
+	app, _, _, calls = newCloseConfirmApp(t, choice, nil)
+	targets := []DirtyCloseTarget{{Key: "outer", Title: "outer"}}
+
+	if app.confirmCloseTargets(nil, targets) {
+		t.Fatal("Cancel confirmation returned true")
+	}
+	if nestedEmpty || nestedDirty {
+		t.Fatalf("nil-host re-entrant close passed: empty=%v dirty=%v", nestedEmpty, nestedDirty)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("confirmation calls = %d, want 1", len(*calls))
+	}
+	if app.confirming.Load() {
+		t.Fatal("app guard remained held after confirmation")
+	}
+	if !app.confirmCloseTargets(nil, nil) {
+		t.Fatal("empty targets after confirmation should return true")
+	}
+	if app.confirming.Load() {
+		t.Fatal("empty targets leaked the app guard")
+	}
+	if app.confirmCloseTargets(nil, targets) {
+		t.Fatal("Cancel returned true after guard release")
+	}
+	if len(*calls) != 2 {
+		t.Fatalf("confirmation calls after release = %d, want 2", len(*calls))
 	}
 }
