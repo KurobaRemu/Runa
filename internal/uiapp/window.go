@@ -27,7 +27,17 @@ type AppOptions struct {
 	ExitAfter, ForceLight bool
 	Headless              bool
 	SpellChecker          SpellChecker
+	ConfirmUnsaved        func(parent *mygo.Window, target DirtyCloseTarget) UnsavedChoice
+	SaveAs                func(key string) (string, error)
 }
+
+type UnsavedChoice int
+
+const (
+	UnsavedSave UnsavedChoice = iota
+	UnsavedDiscard
+	UnsavedCancel
+)
 
 type App struct {
 	mu                sync.Mutex
@@ -60,12 +70,18 @@ type App struct {
 	subs              []func()
 	spelling          *spellingService
 	exports           *exportService
+	confirmUnsavedFn  func(parent *mygo.Window, target DirtyCloseTarget) UnsavedChoice
+	saveAsHook        func(key string) (string, error)
+	closing           atomic.Bool
+	offBeforeQuit     func()
+	offQuitCanceled   func()
 }
 
 type windowHost struct {
 	*App
 	id                 string
 	win                *mygo.Window
+	allowClose         atomic.Bool
 	ctx                *ui.Context
 	loop               *ui.FrameLoop
 	layoutRev, metaRev *ui.Signal[int]
@@ -111,6 +127,10 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 		pal: ui.NewSignal(initial.Palette), typewriter: ui.NewSignal(cfg.TypewriterMode), focus: ui.NewSignal(cfg.FocusMode),
 		cliOpen: ui.NewSignal(false), cliTitle: ui.NewSignal(""), cliBody: ui.NewSignal(""),
 		capture: opts.CaptureProxy, captureDir: opts.CaptureDir, exitAfter: opts.ExitAfter, headless: opts.Headless}
+	a.confirmUnsavedFn = opts.ConfirmUnsaved
+	a.saveAsHook = opts.SaveAs
+	a.offBeforeQuit = mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { a.closing.Store(true) })
+	a.offQuitCanceled = mygo.App.OnQuitCanceled(func() { a.closing.Store(false) })
 	a.exports = newExportService(a)
 	a.rt = initial.ToRichtextTheme(ctrl.Typography())
 	checker := opts.SpellChecker
@@ -223,7 +243,7 @@ func (a *App) openHost(id string) *windowHost {
 	if pos, ok := a.takePendingWindowPos(id); ok {
 		win.SetPosition(pos.X, pos.Y)
 	}
-	win.OnClose(func(*mygo.CloseEvent) { _ = a.ctrl.Flush() })
+	win.OnClose(func(ev *mygo.CloseEvent) { a.handleWindowClose(host, ev) })
 	win.OnClosed(func() { a.windowClosed(id) })
 	win.OnFocus(func() {
 		a.closeTransientStats()
@@ -278,6 +298,7 @@ func (a *App) syncWindows() {
 	a.mu.Unlock()
 	for _, host := range stale {
 		if host.win != nil {
+			host.allowClose.Store(true)
 			host.win.Close()
 		}
 	}
@@ -659,7 +680,10 @@ func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, index 
 	return btn
 }
 
-func (h *windowHost) closeTab(id string) { h.ctrl.CloseTabIn(h.id, id); h.syncWindowsNative() }
+func (h *windowHost) closeTab(id string) {
+	if !h.confirmCloseTargets(h, h.ctrl.DirtyTargetsForCloseTab(h.id, id)) { return }
+	h.ctrl.CloseTabIn(h.id, id); h.syncWindowsNative()
+}
 
 func (h *windowHost) startTitleEdit(win *shell.WindowState, key string, md *shell.ManagedDoc) {
 	if h.renaming.Peek() {
@@ -980,6 +1004,13 @@ func (a *App) Focus() {
 }
 
 func (a *App) Close() {
+	a.closing.Store(true)
+	a.mu.Lock()
+	offBefore, offCanceled := a.offBeforeQuit, a.offQuitCanceled
+	a.offBeforeQuit, a.offQuitCanceled = nil, nil
+	a.mu.Unlock()
+	if offBefore != nil { offBefore() }
+	if offCanceled != nil { offCanceled() }
 	a.commitPrefsEdits()
 	a.mu.Lock()
 	prefs := a.prefsWin
@@ -1131,11 +1162,20 @@ func (a *App) dispatchCommand(id keymap.CommandID) {
 		a.exportPDF()
 	case keymap.CmdClosePaneOrTab:
 		if host := a.activeHost(); host != nil { host.statsOpen.Set(false) }
+		id := a.ctrl.App().ActiveWindowID()
+		if !a.confirmCloseTargets(a.hostFor(id), a.ctrl.DirtyTargetsForCloseActivePane(id)) { return }
 		a.ctrl.ClosePaneOrTab()
 		a.syncWindows()
 	case keymap.CmdCloseWindow:
-		if host := a.activeHost(); host != nil && host.win != nil {
+		host := a.activeHost()
+		if host == nil { return }
+		if !a.confirmCloseTargets(host, a.ctrl.DirtyTargetsForCloseWindow(host.id)) { return }
+		if host.win != nil {
+			host.allowClose.Store(true)
 			host.win.Close()
+		} else {
+			_ = a.ctrl.CloseWindow(host.id)
+			a.syncWindows()
 		}
 	case keymap.CmdReopenClosedTab:
 		a.ctrl.ReopenClosed()
@@ -1248,12 +1288,79 @@ func (a *App) openFolder() {
 }
 
 func (a *App) saveAs(old string) (string, error) {
+	a.mu.Lock(); hook := a.saveAsHook; a.mu.Unlock()
+	if hook != nil { return hook(old) }
 	def := "Untitled.md"
 	if old != "" && !shell.IsDraftKey(old) {
 		def = filepath.Base(old)
 	}
 	return mygo.Dialog.Save(mygo.SaveDialogOptions{Parent: a.parent(), Title: i18n.T(a.ctrl.Language(), i18n.CommandSaveAs), DefaultPath: def,
 		Filters: []mygo.FileFilter{{Name: i18n.T(a.ctrl.Language(), i18n.CommandSaveAs), Extensions: []string{"md", "markdown", "mdown"}}}})
+}
+
+func (a *App) confirmCloseTargets(host *windowHost, targets []DirtyCloseTarget) bool {
+	var parent *mygo.Window
+	if host != nil { parent = host.win }
+	for _, target := range targets {
+		switch a.confirmUnsaved(parent, target) {
+		case UnsavedSave:
+			saved, err := a.ctrl.SaveKey(target.Key, a.saveAs)
+			if err != nil || !saved { return false }
+		case UnsavedDiscard:
+			a.ctrl.DiscardKey(target.Key)
+		case UnsavedCancel:
+			return false
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func (a *App) confirmUnsaved(parent *mygo.Window, target DirtyCloseTarget) UnsavedChoice {
+	a.mu.Lock(); fn := a.confirmUnsavedFn; a.mu.Unlock()
+	if fn != nil { return fn(parent, target) }
+	return a.defaultConfirmUnsaved(parent, target)
+}
+
+func (a *App) defaultConfirmUnsaved(parent *mygo.Window, target DirtyCloseTarget) UnsavedChoice {
+	lang := a.ctrl.Language()
+	title := target.Title
+	if title == "" { title = i18n.T(lang, i18n.DialogUntitled) }
+	res, err := mygo.Dialog.Message(mygo.MessageOptions{
+		Parent: parent, Type: mygo.MessageWarning,
+		Title: i18n.T(lang, i18n.DialogUnsavedTitle),
+		Message: fmt.Sprintf(i18n.T(lang, i18n.DialogUnsavedMessage), title),
+		Detail: i18n.T(lang, i18n.DialogUnsavedDetail),
+		Buttons: []string{i18n.T(lang, i18n.DialogSave), i18n.T(lang, i18n.DialogCancel), i18n.T(lang, i18n.DialogDontSave)},
+		DefaultButton: 0, CancelButton: 1, DestructiveButtons: []int{2},
+	})
+	if err != nil { return UnsavedCancel }
+	return unsavedChoiceFromButton(res.Button)
+}
+
+func unsavedChoiceFromButton(button int) UnsavedChoice {
+	switch button {
+	case 0:
+		return UnsavedSave
+	case 2:
+		return UnsavedDiscard
+	default:
+		return UnsavedCancel
+	}
+}
+
+func (a *App) handleWindowClose(host *windowHost, ev *mygo.CloseEvent) {
+	if host == nil || host.allowClose.Load() || a.closing.Load() {
+		_ = a.ctrl.Flush()
+		return
+	}
+	if !a.confirmCloseTargets(host, a.ctrl.DirtyTargetsForCloseWindow(host.id)) {
+		ev.PreventDefault()
+		return
+	}
+	host.allowClose.Store(true)
+	_ = a.ctrl.Flush()
 }
 
 func cssColor(c style.Color) string {

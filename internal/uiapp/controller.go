@@ -32,6 +32,14 @@ type Options struct{ StateDir string; Language i18n.Lang; Watch bool }
 
 type observer struct{ cancel, refresh func() }
 
+// DirtyCloseTarget is a dirty document that would lose its last open pane
+// reference when a pane, tab, or window closes.
+type DirtyCloseTarget struct {
+	Key   string
+	Title string
+	Draft bool
+}
+
 type Controller struct {
 	mu          sync.Mutex
 	app         *shell.AppState
@@ -510,6 +518,70 @@ func (c *Controller) ClosePaneOrTab() {
 	_ = c.app.ClosePane(win.ID, tab.ID, tab.FocusedPaneID); c.Prune(); c.changed()
 }
 
+// DirtyTargetsForCloseActivePane lists the dirty documents whose last open
+// pane reference disappears when ClosePaneOrTab runs in winID.
+func (c *Controller) DirtyTargetsForCloseActivePane(winID string) []DirtyCloseTarget {
+	return c.dirtyCloseTargets(winID, func(win *shell.WindowState) []string {
+		tab := win.ActiveTab()
+		if tab == nil || tab.Root == nil { return nil }
+		if len(tab.Root.PaneIDs()) > 1 {
+			if leaf := tab.FocusedLeaf(); leaf != nil { return []string{leaf.DocKey} }
+			return nil
+		}
+		return tab.PaneDocKeys()
+	})
+}
+
+// DirtyTargetsForCloseTab lists the dirty documents whose last open pane
+// reference disappears when tabID closes in winID.
+func (c *Controller) DirtyTargetsForCloseTab(winID, tabID string) []DirtyCloseTarget {
+	return c.dirtyCloseTargets(winID, func(win *shell.WindowState) []string {
+		if tab := tabByID(win, tabID); tab != nil { return tab.PaneDocKeys() }
+		return nil
+	})
+}
+
+// DirtyTargetsForCloseWindow lists the dirty documents whose last open pane
+// reference disappears when every tab in winID closes.
+func (c *Controller) DirtyTargetsForCloseWindow(winID string) []DirtyCloseTarget {
+	return c.dirtyCloseTargets(winID, func(win *shell.WindowState) []string {
+		var keys []string
+		for _, tab := range win.Tabs { keys = append(keys, tab.PaneDocKeys()...) }
+		return keys
+	})
+}
+
+func (c *Controller) dirtyCloseTargets(winID string, affectedKeys func(*shell.WindowState) []string) []DirtyCloseTarget {
+	wins := c.Snapshot()
+	var win *shell.WindowState
+	for _, candidate := range wins {
+		if candidate.ID == winID { win = candidate; break }
+	}
+	if win == nil { return nil }
+	affected := affectedKeys(win)
+	if len(affected) == 0 { return nil }
+	total, closing := map[string]int{}, map[string]int{}
+	for _, w := range wins {
+		for _, tab := range w.Tabs {
+			for _, key := range tab.PaneDocKeys() { total[key]++ }
+		}
+	}
+	for _, key := range affected { closing[key]++ }
+	seen := map[string]bool{}
+	var out []DirtyCloseTarget
+	for _, key := range affected {
+		if seen[key] { continue }
+		seen[key] = true
+		if total[key]-closing[key] > 0 { continue }
+		md := c.Document(key)
+		if md == nil || !md.Dirty() { continue }
+		title := md.Title()
+		if md.Draft() || md.Path == "" { title = i18n.T(c.Language(), i18n.DialogUntitled) }
+		out = append(out, DirtyCloseTarget{Key: key, Title: title, Draft: md.Draft()})
+	}
+	return out
+}
+
 func (c *Controller) ReopenClosed() {
 	if tab, err := c.app.ReopenClosedTab(""); err == nil && tab != nil { c.restoreTab(tab) }
 	c.changed()
@@ -666,10 +738,44 @@ func (c *Controller) SaveActive(saveAs func(string) (string, error)) error {
 }
 
 func (c *Controller) SaveActiveAs(path string) error {
+	return c.saveKeyAs(c.ActiveKey(), path)
+}
+
+// SaveKey writes an already-saved document atomically, or routes an Untitled
+// draft through saveAs and the draft-asset migration path. Canceling saveAs
+// returns (false, nil) without touching dirty state.
+func (c *Controller) SaveKey(key string, saveAs func(string) (string, error)) (bool, error) {
+	md := c.Document(key)
+	if md == nil { return false, shell.ErrDocNotFound }
+	if md.Draft() || md.Path == "" {
+		if saveAs == nil { return false, errors.New("uiapp: no save-as dialog") }
+		path, err := saveAs(key)
+		if err != nil { return false, err }
+		if path == "" { return false, nil }
+		if err := c.saveKeyAs(key, path); err != nil { return false, err }
+		return true, nil
+	}
+	if err := c.app.DocumentPool().Save(key); err != nil { return false, err }
+	_ = c.drafts.Delete(key); c.watchPath(key); c.changed()
+	return true, nil
+}
+
+// DiscardKey clears the dirty flag and removes staged draft assets and the Hot
+// Exit snapshot so discarded changes do not linger.
+func (c *Controller) DiscardKey(key string) {
+	md := c.Document(key)
+	if md == nil { return }
+	key = md.CanonicalKey()
+	_ = c.app.DocumentPool().SetDirty(key, false)
+	_ = c.drafts.Delete(key)
+	c.metaChanged()
+	c.schedule()
+}
+
+func (c *Controller) saveKeyAs(old, path string) error {
 	if strings.TrimSpace(path) == "" {
 		return errors.New("uiapp: empty save path")
 	}
-	old := c.ActiveKey()
 	md := c.Document(old)
 	if md == nil {
 		return shell.ErrDocNotFound

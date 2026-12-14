@@ -271,6 +271,11 @@ const (
 	DialogCancel             Key = "dialog.cancel"
 	DialogOK                 Key = "dialog.ok"
 	DialogSave               Key = "dialog.save"
+	DialogDontSave           Key = "dialog.dont_save"
+	DialogUnsavedTitle       Key = "dialog.unsaved_title"
+	DialogUnsavedMessage     Key = "dialog.unsaved_message"
+	DialogUnsavedDetail      Key = "dialog.unsaved_detail"
+	DialogUnsavedMultiple    Key = "dialog.unsaved_multiple"
 	DialogDiscard            Key = "dialog.discard"
 	DialogDelete             Key = "dialog.delete"
 	DialogRename             Key = "dialog.rename"
@@ -502,6 +507,11 @@ var entries = []entry{
 	{DialogCancel, "Cancel", "取消"},
 	{DialogOK, "OK", "确定"},
 	{DialogSave, "Save", "保存"},
+	{DialogDontSave, "Don't Save", "不保存"},
+	{DialogUnsavedTitle, "Unsaved Changes", "未保存的更改"},
+	{DialogUnsavedMessage, "Do you want to save the changes made to \"%s\"?", "是否保存对“%s”所做的更改？"},
+	{DialogUnsavedDetail, "Your changes will be lost if you don't save them.", "如果不保存，您的更改将会丢失。"},
+	{DialogUnsavedMultiple, "%d documents have unsaved changes.", "%d 个文档有未保存的更改。"},
 	{DialogDiscard, "Discard", "放弃"},
 	{DialogDelete, "Delete", "删除"},
 	{DialogRename, "Rename", "重命名"},
