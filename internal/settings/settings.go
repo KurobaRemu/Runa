@@ -87,11 +87,11 @@ func DefaultSettings() Settings {
 		Appearance:       AppearanceSystem,
 		LightTheme:       "runa-paper",
 		DarkTheme:        "runa-ink",
-		FontPreset:       FontSans,
+		FontPreset:       FontSerif,
 		CustomFontFamily: "",
 		CodeFont:         "SF Mono",
 		FontSize:         16,
-		LineHeight:       1.70,
+		LineHeight:       1.65,
 		MaxContentWidth:  720,
 		AutoSave:         false,
 		HotExit:          true,
@@ -132,7 +132,7 @@ func (s *Settings) normalize() {
 	if s.FontSize < 12 || s.FontSize > 24 {
 		s.FontSize = defaults.FontSize
 	}
-	if s.LineHeight < 1 || s.LineHeight > 3 {
+	if s.LineHeight < 1.3 || s.LineHeight > 2.2 {
 		s.LineHeight = defaults.LineHeight
 	}
 	if s.MaxContentWidth < 0 || (s.MaxContentWidth > 0 && s.MaxContentWidth < 320) {

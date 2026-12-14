@@ -276,6 +276,39 @@ func TestSettingsMaxContentWidthAllowsFullWidthZero(t *testing.T) {
 	}
 }
 
+func TestSettingsNewsprintDefaultsAndLineHeightNormalize(t *testing.T) {
+	defaults := DefaultSettings()
+	if defaults.FontPreset != FontSerif || defaults.FontSize != 16 || defaults.LineHeight != 1.65 || defaults.MaxContentWidth != 720 {
+		t.Fatalf("newsprint defaults = %+v, want serif/16/1.65/720", defaults)
+	}
+	store := NewStore(t.TempDir())
+	for _, tc := range []struct {
+		in   float64
+		want float64
+	}{
+		{1.3, 1.3},
+		{1.65, 1.65},
+		{2.2, 2.2},
+		{1.29, 1.65},
+		{0, 1.65},
+		{2.21, 1.65},
+		{3.0, 1.65},
+	} {
+		value := defaults
+		value.LineHeight = tc.in
+		if err := store.Save(value); err != nil {
+			t.Fatalf("Save line height %v: %v", tc.in, err)
+		}
+		loaded, err := store.Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loaded.LineHeight != tc.want {
+			t.Fatalf("line height %v normalized to %v, want %v", tc.in, loaded.LineHeight, tc.want)
+		}
+	}
+}
+
 func TestHotExitDraftRecoveryRejectsBlankKeys(t *testing.T) {
 	store := NewDraftStore(t.TempDir())
 	for _, key := range []string{"", "   ", "\t\n"} {

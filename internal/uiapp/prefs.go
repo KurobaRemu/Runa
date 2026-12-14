@@ -477,12 +477,12 @@ func (p *prefsState) typography(lang i18n.Lang, cfg settings.Settings) {
 	p.stepper(lang, i18n.SettingsFontSize, fmt.Sprintf("%.0f", cfg.FontSize),
 		func() { p.set(func(next *settings.Settings) { next.FontSize = max(12, next.FontSize-1) }) },
 		func() { p.set(func(next *settings.Settings) { next.FontSize = min(24, next.FontSize+1) }) })
-	p.stepper(lang, i18n.SettingsLineHeight, fmt.Sprintf("%.1f", cfg.LineHeight),
+	p.stepper(lang, i18n.SettingsLineHeight, fmt.Sprintf("%.2f", cfg.LineHeight),
 		func() {
-			p.set(func(next *settings.Settings) { next.LineHeight = max(1.4, math.Round((next.LineHeight-0.1)*10)/10) })
+			p.set(func(next *settings.Settings) { next.LineHeight = max(1.3, math.Round((next.LineHeight-0.05)*100)/100) })
 		},
 		func() {
-			p.set(func(next *settings.Settings) { next.LineHeight = min(2.0, math.Round((next.LineHeight+0.1)*10)/10) })
+			p.set(func(next *settings.Settings) { next.LineHeight = min(2.2, math.Round((next.LineHeight+0.05)*100)/100) })
 		})
 	p.stepper(lang, i18n.SettingsMaxWidth, fmt.Sprintf("%.0f", cfg.MaxContentWidth),
 		func() {

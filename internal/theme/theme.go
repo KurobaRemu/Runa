@@ -370,6 +370,12 @@ func ByID(id string) (Theme, bool) {
 // DefaultPair returns Runa Paper/Ink.
 func DefaultPair() Pair { return RunaPaperInk }
 
+// Font stacks tuned for mixed Chinese and Latin book typography.
+const (
+	SerifFontStack = "New York, Iowan Old Style, Georgia, Songti SC, PingFang SC, serif"
+	SansFontStack  = "SF Pro Text, PingFang SC, Hiragino Sans GB, sans-serif"
+)
+
 // Typography is the document typography the settings window edits.
 type Typography struct {
 	FontPreset      string
@@ -383,11 +389,11 @@ type Typography struct {
 // DefaultTypography returns the spec defaults.
 func DefaultTypography() Typography {
 	return Typography{
-		FontPreset:      "sans",
-		FontFamily:      "SF Pro Text",
+		FontPreset:      "serif",
+		FontFamily:      SerifFontStack,
 		CodeFont:        "SF Mono",
 		FontSize:        16,
-		LineHeight:      1.70,
+		LineHeight:      1.65,
 		MaxContentWidth: 720,
 	}
 }
@@ -454,6 +460,10 @@ func (t Theme) ToRichtextTheme(typography Typography) *richtext.Theme {
 	if pad <= 0 {
 		pad = 16
 	}
+	lineHeight := typography.LineHeight
+	if lineHeight <= 0 {
+		lineHeight = 1.65
+	}
 	th := &richtext.Theme{
 		Text:                   p.Text,
 		Muted:                  p.TextMuted,
@@ -465,23 +475,27 @@ func (t Theme) ToRichtextTheme(typography Typography) *richtext.Theme {
 		Mark:                   p.Mark,
 		CodeColors:             t.ToEditorTheme(),
 		CodeFont:               codeFont,
-		CodeSize:               0.90,
+		CodeSize:               0.88,
 		Code:                   p.Text,
 		CodeBackground:         p.Text.Alpha(0.07),
 		CodeBlockBackground:    p.Surface,
 		CodeBlockRadius:        0.35,
-		CodeBlockPadding:       [2]float32{0.7, 0.5},
+		CodeBlockPadding:       [2]float32{0.85, 0.65},
 		BlockHeaderText:        p.TextMuted,
 		BlockHeaderHover:       p.Text.Alpha(0.08),
 		FirstLineIndent:        0,
-		ParagraphSpacing:       0.75,
+		ParagraphSpacing:       1.0,
+		LineHeight:             lineHeight,
+		CodeLineHeight:         1.55,
+		BlockSpacing:           1.15,
+		ListItemSpacing:        0.30,
 		Indent:                 1.7,
 		Marker:                 p.Text,
 		Checkbox:               p.Accent,
 		Checkmark:              style.RGB(255, 255, 255),
 		QuoteBar:               p.Border,
 		QuoteText:              p.TextSecondary,
-		QuoteBarWidth:          3,
+		QuoteBarWidth:          3.5,
 		CalloutNote:            style.Hex("#4A8CF7"),
 		CalloutTip:             style.Hex("#2E9E5B"),
 		CalloutImportant:       style.Hex("#8250DF"),
@@ -490,21 +504,19 @@ func (t Theme) ToRichtextTheme(typography Typography) *richtext.Theme {
 		TableBorder:            p.Border,
 		TableHeaderBackground:  p.Surface,
 		TableStripeBackground:  p.Text.Alpha(0.03),
-		TableCellPadding:       [2]float32{0.75, 0.45},
+		TableCellPadding:       [2]float32{0.75, 0.48},
 		TableToolbarBackground: p.Text.Alpha(0.04),
 		TableFade:              p.Canvas,
 		Padding:                [2]float32{pad * 0.75, pad * 0.625},
 	}
-	for i, size := range []float32{1.85, 1.45, 1.22, 1.08, 1.00, 0.94} {
-		th.Headings[i] = richtext.HeadingStyle{
-			Size:   size,
-			Weight: 700,
-			Color:  p.Text,
-			Top:    0.6,
-			Bottom: 0.25,
-		}
+	th.Headings = [6]richtext.HeadingStyle{
+		{Size: 1.85, Weight: 400, Color: p.Text, Top: 1.10, Bottom: 0.65, LineHeight: 1.30, BorderBottom: p.Border, BorderBottomPadding: 0.35},
+		{Size: 1.38, Weight: 600, Color: p.Text, Top: 1.35, Bottom: 0.50, LineHeight: 1.28},
+		{Size: 1.18, Weight: 500, Color: p.Text, Top: 1.15, Bottom: 0.40, LineHeight: 1.30},
+		{Size: 1.06, Weight: 600, Color: p.Text, Top: 1.00, Bottom: 0.30, LineHeight: 1.35},
+		{Size: 1.00, Weight: 600, Color: p.Text, Top: 0.85, Bottom: 0.25, LineHeight: 1.40},
+		{Size: 0.94, Weight: 600, Color: p.TextMuted, Top: 0.85, Bottom: 0.25, LineHeight: 1.40},
 	}
-	th.Headings[5].Color = p.TextMuted
 	return th
 }
 

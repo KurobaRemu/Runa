@@ -152,9 +152,12 @@ func typography(cfg settings.Settings) theme.Typography {
 	t := theme.DefaultTypography()
 	t.FontPreset = string(cfg.FontPreset)
 	switch cfg.FontPreset {
+	case settings.FontSans:
+		t.FontFamily = theme.SansFontStack
 	case settings.FontSerif:
-		t.FontFamily = "New York, Georgia, serif"
+		t.FontFamily = theme.SerifFontStack
 	case settings.FontCustom:
+		t.FontFamily = theme.DefaultTypography().FontFamily
 		if strings.TrimSpace(cfg.CustomFontFamily) != "" {
 			t.FontFamily = cfg.CustomFontFamily
 		}

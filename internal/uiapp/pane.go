@@ -106,7 +106,7 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 						Label: i18n.T(lang, i18n.SettingsTypography), Placeholder: i18n.T(lang, i18n.EmptyPlaceholder),
 						Font: ui.Font{Family: typ.FontFamily, Size: typ.FontSize, Lang: string(lang)}, Theme: h.rt,
 						Typewriter: h.typewriter.Peek(), FocusMode: h.focus.Peek(), FocusDimColor: style.LightDark(h.pair.Light.Palette.Canvas, h.pair.Dark.Palette.Canvas),
-						NoScrollbar: true, Spans: h.spans,
+						NoScrollbar: true,
 						Images: images, Invalidate: h.invalidateEditor,
 						OnKey: func(key ui.Key, mods ui.Modifiers) bool {
 							if mods == 0 && key == ui.KeyEscape && h.closeTopOverlay() {
@@ -180,13 +180,6 @@ func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, lea
 			}
 		}).Children(func() { ui.Text(text).Style(style.FontSize(11), style.TextColor(fg), style.SingleLine(true)) })
 	})
-}
-
-func (h *windowHost) spans(_ int, ps richtext.ParagraphStyle, spans []ui.Span) []ui.Span {
-	if ps.Heading != 0 || ps.CodeBlock || ps.Table { return spans }
-	line := float32(1.70); if typ := h.ctrl.Typography(); typ.LineHeight > 0 { line = typ.LineHeight }
-	for i := range spans { spans[i].Style = style.Of(spans[i].Style, style.LineHeight(line)) }
-	return spans
 }
 
 func (h *windowHost) wordBadge(source string) {

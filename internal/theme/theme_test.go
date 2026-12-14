@@ -148,21 +148,82 @@ func TestThemeMappingsAreComplete(t *testing.T) {
 		if rt.Mark != theme.Palette.Mark || rt.TableFade != theme.Palette.Canvas {
 			t.Fatalf("%s richtext mark/fade", theme.ID)
 		}
-		if rt.CodeSize != 0.90 || rt.ParagraphSpacing != 0.75 || rt.Indent != 1.7 || rt.CodeBlockRadius != 0.35 {
+		if rt.CodeSize != 0.88 ||
+			rt.CodeBlockPadding != [2]float32{0.85, 0.65} ||
+			rt.QuoteBarWidth != 3.5 ||
+			rt.TableCellPadding != [2]float32{0.75, 0.48} ||
+			rt.ParagraphSpacing != 1.0 ||
+			rt.LineHeight != 1.65 ||
+			rt.CodeLineHeight != 1.55 ||
+			rt.BlockSpacing != 1.15 ||
+			rt.ListItemSpacing != 0.30 ||
+			rt.Indent != 1.7 ||
+			rt.CodeBlockRadius != 0.35 {
 			t.Fatalf("%s richtext metrics = %+v", theme.ID, rt)
 		}
-		wantSizes := []float32{1.85, 1.45, 1.22, 1.08, 1.00, 0.94}
-		for i, size := range wantSizes {
+		wantHeadings := []struct {
+			size, lineHeight, top, bottom float32
+			weight                        int
+		}{
+			{1.85, 1.30, 1.10, 0.65, 400},
+			{1.38, 1.28, 1.35, 0.50, 600},
+			{1.18, 1.30, 1.15, 0.40, 500},
+			{1.06, 1.35, 1.00, 0.30, 600},
+			{1.00, 1.40, 0.85, 0.25, 600},
+			{0.94, 1.40, 0.85, 0.25, 600},
+		}
+		for i, want := range wantHeadings {
 			wantColor := theme.Palette.Text
 			if i == 5 {
 				wantColor = theme.Palette.TextMuted
 			}
-			if rt.Headings[i].Size != size || rt.Headings[i].Weight != 700 || rt.Headings[i].Color != wantColor {
+			h := rt.Headings[i]
+			if h.Size != want.size || h.Weight != want.weight || h.LineHeight != want.lineHeight ||
+				h.Top != want.top || h.Bottom != want.bottom || h.Color != wantColor {
 				t.Fatalf("%s heading %d = %+v", theme.ID, i+1, rt.Headings[i])
 			}
 		}
-		if rt.Headings[5].Color != theme.Palette.TextMuted {
-			t.Fatalf("%s H6 color = %+v, want muted %+v", theme.ID, rt.Headings[5].Color, theme.Palette.TextMuted)
+		if rt.Headings[0].BorderBottom != theme.Palette.Border || rt.Headings[0].BorderBottomPadding != 0.35 {
+			t.Fatalf("%s H1 border = %+v", theme.ID, rt.Headings[0])
+		}
+		for i := 1; i < len(rt.Headings); i++ {
+			if rt.Headings[i].BorderBottom.IsSet() || rt.Headings[i].BorderBottomPadding != 0 {
+				t.Fatalf("%s heading %d unexpectedly has a border: %+v", theme.ID, i+1, rt.Headings[i])
+			}
+		}
+	}
+}
+
+func TestDefaultTypographyAndRichtextPassthrough(t *testing.T) {
+	if SerifFontStack != "New York, Iowan Old Style, Georgia, Songti SC, PingFang SC, serif" {
+		t.Fatalf("serif font stack = %q", SerifFontStack)
+	}
+	if SansFontStack != "SF Pro Text, PingFang SC, Hiragino Sans GB, sans-serif" {
+		t.Fatalf("sans font stack = %q", SansFontStack)
+	}
+	typ := DefaultTypography()
+	if typ.FontPreset != "serif" || typ.FontFamily != SerifFontStack || typ.CodeFont != "SF Mono" ||
+		typ.FontSize != 16 || typ.LineHeight != 1.65 || typ.MaxContentWidth != 720 {
+		t.Fatalf("default typography = %+v", typ)
+	}
+	custom := typ
+	custom.LineHeight = 2.05
+	rt := RunaPaperInk.Dark.ToRichtextTheme(custom)
+	if rt.LineHeight != 2.05 || rt.CodeLineHeight != 1.55 || rt.BlockSpacing != 1.15 ||
+		rt.ListItemSpacing != 0.30 || rt.ParagraphSpacing != 1.0 {
+		t.Fatalf("richtext line metrics = %+v", rt)
+	}
+	if rt.CodeSize != 0.88 || rt.CodeBlockPadding != [2]float32{0.85, 0.65} ||
+		rt.QuoteBarWidth != 3.5 || rt.TableCellPadding != [2]float32{0.75, 0.48} {
+		t.Fatalf("richtext spacing metrics = %+v", rt)
+	}
+	if rt.Headings[0].BorderBottom != RunaPaperInk.Dark.Palette.Border || rt.Headings[0].BorderBottomPadding != 0.35 {
+		t.Fatalf("richtext H1 border = %+v", rt.Headings[0])
+	}
+	for _, fallback := range []float32{0, -0.5} {
+		custom.LineHeight = fallback
+		if got := RunaPaperInk.Light.ToRichtextTheme(custom).LineHeight; got != 1.65 {
+			t.Fatalf("line height %v fallback = %v, want 1.65", fallback, got)
 		}
 	}
 }

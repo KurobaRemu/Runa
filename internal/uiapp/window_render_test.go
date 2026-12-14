@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -886,6 +887,9 @@ func TestPrefsLiveUpdateAppliesThemeAndTypography(t *testing.T) {
 	if app.rt.CodeFont == "" || app.rt.Padding[0] == 0 {
 		t.Fatal("richtext theme was not rebuilt from typography")
 	}
+	if app.rt.LineHeight != 1.9 {
+		t.Fatalf("richtext line height = %v, want 1.9", app.rt.LineHeight)
+	}
 	if host.layoutRev.Peek() <= beforeLayout {
 		t.Fatal("settings change did not bump window layout")
 	}
@@ -899,6 +903,41 @@ func TestPrefsLiveUpdateAppliesThemeAndTypography(t *testing.T) {
 	if !bytes.Contains(data, []byte(theme.IDCatppuccinMocha)) {
 		t.Fatalf("settings.json did not persist the dark theme: %s", data)
 	}
+}
+
+func TestPrefsLineHeightStepperUpdatesRichtextLive(t *testing.T) {
+	app, host, _ := mountRenderedApp(t, 900, 640, func(t *testing.T, controller *Controller) {
+		cfg := controller.Config()
+		cfg.Appearance = settings.AppearanceLight
+		if err := controller.UpdateSettings(cfg); err != nil {
+			t.Fatal(err)
+		}
+	})
+	prefs := app.ensurePrefs()
+	tester := ui.NewTester(app.prefsView, prefsWidth, prefsHeight)
+	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SettingsTypography)); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	increment := fmt.Sprintf(i18n.T(i18n.LangEN, i18n.SettingsIncreaseItem), i18n.T(i18n.LangEN, i18n.SettingsLineHeight))
+	beforeLayout := host.layoutRev.Peek()
+	if err := tester.Click(increment); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if got := app.ctrl.Config().LineHeight; got != 1.70 {
+		t.Fatalf("line height = %v, want 1.70", got)
+	}
+	if got := app.rt.LineHeight; got != 1.70 {
+		t.Fatalf("richtext line height = %v, want 1.70", got)
+	}
+	if host.layoutRev.Peek() <= beforeLayout {
+		t.Fatal("line height change did not bump window layout")
+	}
+	if got := prefs.cfg.Peek().LineHeight; got != 1.70 {
+		t.Fatalf("preferences line height signal = %v, want 1.70", got)
+	}
+	assertCleanGraph(t, tester)
 }
 
 func TestPrefsViewTabsReactive(t *testing.T) {
@@ -945,16 +984,20 @@ func TestPrefsViewTabsReactive(t *testing.T) {
 
 func TestTypographyResolvesFontPreset(t *testing.T) {
 	cfg := settings.DefaultSettings()
-	if got := typography(cfg).FontFamily; got != theme.DefaultTypography().FontFamily {
-		t.Fatalf("sans family = %q, want %q", got, theme.DefaultTypography().FontFamily)
+	if got := typography(cfg).FontFamily; got != theme.SerifFontStack {
+		t.Fatalf("default serif family = %q, want %q", got, theme.SerifFontStack)
+	}
+	cfg.FontPreset = settings.FontSans
+	if got := typography(cfg).FontFamily; got != theme.SansFontStack {
+		t.Fatalf("sans family = %q, want %q", got, theme.SansFontStack)
 	}
 	cfg.FontPreset = settings.FontSerif
-	if got := typography(cfg).FontFamily; got != "New York, Georgia, serif" {
-		t.Fatalf("serif family = %q", got)
+	if got := typography(cfg).FontFamily; got != theme.SerifFontStack {
+		t.Fatalf("serif family = %q, want %q", got, theme.SerifFontStack)
 	}
 	cfg.FontPreset, cfg.CustomFontFamily = settings.FontCustom, ""
 	if got := typography(cfg).FontFamily; got != theme.DefaultTypography().FontFamily {
-		t.Fatalf("blank custom family = %q, want sans fallback", got)
+		t.Fatalf("blank custom family = %q, want default fallback", got)
 	}
 	cfg.CustomFontFamily = "Iowan Old Style"
 	if got := typography(cfg).FontFamily; got != cfg.CustomFontFamily {
