@@ -521,6 +521,27 @@ func (c *Controller) ClosePaneOrTab() {
 	_ = c.app.ClosePane(win.ID, tab.ID, tab.FocusedPaneID); c.Prune(); c.changed()
 }
 
+// ClosePaneIn closes a specific pane, collapsing it into its sibling. The
+// last pane closes its tab, and the last tab closes its window.
+func (c *Controller) ClosePaneIn(winID, tabID, paneID string) {
+	if err := c.app.ClosePane(winID, tabID, paneID); err != nil { return }
+	c.Prune(); c.changed()
+}
+
+// DirtyTargetsForClosePane lists the dirty documents whose last open pane
+// reference disappears when paneID closes in tabID.
+func (c *Controller) DirtyTargetsForClosePane(winID, tabID, paneID string) []DirtyCloseTarget {
+	return c.dirtyCloseTargets(winID, func(win *shell.WindowState) []string {
+		tab := tabByID(win, tabID)
+		if tab == nil || tab.Root == nil { return nil }
+		if len(tab.Root.PaneIDs()) > 1 {
+			if leaf := tab.Leaf(paneID); leaf != nil { return []string{leaf.DocKey} }
+			return nil
+		}
+		return tab.PaneDocKeys()
+	})
+}
+
 // DirtyTargetsForCloseActivePane lists the dirty documents whose last open
 // pane reference disappears when ClosePaneOrTab runs in winID.
 func (c *Controller) DirtyTargetsForCloseActivePane(winID string) []DirtyCloseTarget {

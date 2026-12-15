@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
+	"math"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -92,6 +93,16 @@ type windowHost struct {
 	rename, renameKey  *ui.Signal[string]
 	sidebarW           *ui.Signal[float32]
 	scrolled           *ui.Signal[bool]
+	scrollSpyOffset    int
+	scrollSpyHeading   int
+	scrollSpyRev       *ui.Signal[int]
+	scrollSpyTarget    string
+	scrollPostPending  bool
+	scrollPending      bool
+	scrollPendingOff   int
+	scrollPendingHead  int
+	scrollGeneration   int
+	lastViewportH      float32
 	statsOpen          *ui.Signal[bool]
 	railHover          *ui.Signal[int]
 	railY              *ui.Signal[float32]
@@ -108,6 +119,8 @@ type windowHost struct {
 	paletteOpen        *ui.Signal[bool]
 	findOpen           *ui.Signal[bool]
 	lastActiveTabID    string
+	lastActivePaneID   string
+	lastActiveMode     shell.PaneMode
 	finders            map[string]finderSlot
 	debugMu            sync.Mutex
 }
@@ -211,19 +224,27 @@ func (a *App) newHost(id string) *windowHost {
 	}
 	width := a.metrics.SidebarDefaultW
 	lastActive := ""
+	lastPane, lastMode := "", shell.PaneWYSIWYG
 	if win := a.ctrl.App().Window(id); win != nil {
 		lastActive = win.ActiveTabID
+		if tab := win.ActiveTab(); tab != nil {
+			if leaf := tab.FocusedLeaf(); leaf != nil {
+				lastPane, lastMode = leaf.PaneID, leaf.Mode
+			}
+		}
 		if win.Sidebar.Width > 0 { width = win.Sidebar.Width }
 	}
 	width = max(a.metrics.SidebarMinW, min(a.metrics.SidebarMaxW, width))
 	host := &windowHost{App: a, id: id, layoutRev: ui.NewSignal(0), metaRev: ui.NewSignal(0),
 		gitRev: ui.NewSignal(0), renaming: ui.NewSignal(false), rename: ui.NewSignal(""), renameKey: ui.NewSignal(""),
-		sidebarW: ui.NewSignal(width), scrolled: ui.NewSignal(false), editors: map[string]ui.Element{},
+		sidebarW: ui.NewSignal(width), scrolled: ui.NewSignal(false),
+		scrollSpyOffset: -1, scrollSpyHeading: -1, scrollPendingHead: -1,
+		scrollSpyRev: ui.NewSignal(0), editors: map[string]ui.Element{},
 		sourceEditors: map[string]bool{},
 		statsOpen:     ui.NewSignal(false), railHover: ui.NewSignal(-1), railY: ui.NewSignal(float32(0)),
 		treeRenameRel: ui.NewSignal(""), treeRename: ui.NewSignal(""),
 		dropInsertIdx: ui.NewSignal(-1), draggingTab: ui.NewSignal(""),
-		lastActiveTabID: lastActive,
+		lastActiveTabID: lastActive, lastActivePaneID: lastPane, lastActiveMode: lastMode,
 		palette: newPaletteState(), findBar: newFindBarState(), finders: map[string]finderSlot{}}
 	host.paletteOpen, host.findOpen = host.palette.open, host.findBar.open
 	host.publishPalette()
@@ -363,9 +384,256 @@ func (a *App) closeTransientStats() {
 
 func (h *windowHost) syncActiveTab() {
 	win := h.ctrl.App().Window(h.id)
-	if win == nil || win.ActiveTabID == h.lastActiveTabID { return }
-	h.lastActiveTabID = win.ActiveTabID
-	if h.statsOpen.Peek() { h.statsOpen.Set(false) }
+	if win == nil {
+		return
+	}
+	tabID := win.ActiveTabID
+	paneID, mode := "", shell.PaneWYSIWYG
+	if tab := win.ActiveTab(); tab != nil {
+		if leaf := tab.FocusedLeaf(); leaf != nil {
+			paneID, mode = leaf.PaneID, leaf.Mode
+		}
+	}
+	if tabID == h.lastActiveTabID && paneID == h.lastActivePaneID && mode == h.lastActiveMode {
+		return
+	}
+	if tabID != h.lastActiveTabID && h.statsOpen.Peek() {
+		h.statsOpen.Set(false)
+	}
+	h.lastActiveTabID, h.lastActivePaneID, h.lastActiveMode = tabID, paneID, mode
+	h.resetScrollState()
+}
+
+const (
+	scrollSpyHysteresis float32 = 8
+	scrollSpyEps        float32 = 0.001
+)
+
+func (h *windowHost) resetScrollState() {
+	h.scrollGeneration++
+	h.scrollPostPending = false
+	h.scrollPending = false
+	h.scrollPendingOff = 0
+	h.scrollPendingHead = -1
+	h.scrollSpyOffset = -1
+	h.scrollSpyHeading = -1
+	h.scrollSpyTarget = ""
+	h.lastViewportH = 0
+	if h.scrollSpyRev != nil {
+		h.scrollSpyRev.Set(h.scrollSpyRev.Peek() + 1)
+	}
+	if h.scrolled != nil && h.scrolled.Peek() {
+		h.scrolled.Set(false)
+	}
+}
+
+func (h *windowHost) isFocusedLeaf(winID, tabID, paneID string) bool {
+	win := h.ctrl.App().Window(winID)
+	if win == nil || win.ActiveTab() == nil {
+		return false
+	}
+	tab := win.ActiveTab()
+	if tab.ID != tabID {
+		return false
+	}
+	leaf := tab.FocusedLeaf()
+	return leaf != nil && leaf.PaneID == paneID
+}
+
+func (h *windowHost) scheduleScrollState(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode, scrolled bool, offset, heading int) {
+	if win == nil || tab == nil || leaf == nil || !h.isFocusedLeaf(win.ID, tab.ID, leaf.PaneID) {
+		return
+	}
+	offset = max(offset, 0)
+	if h.scrollPostPending {
+		h.scrollPending, h.scrollPendingOff, h.scrollPendingHead = scrolled, offset, heading
+		return
+	}
+	if h.scrolled != nil && h.scrolled.Peek() == scrolled &&
+		h.scrollSpyTarget == leaf.PaneID && h.scrollSpyOffset == offset && h.scrollSpyHeading == heading {
+		return
+	}
+	h.scrollPostPending = true
+	h.scrollPending = scrolled
+	h.scrollPendingOff = offset
+	h.scrollPendingHead = heading
+	generation := h.scrollGeneration
+	apply := func() {
+		if generation != h.scrollGeneration {
+			return
+		}
+		if !h.isFocusedLeaf(win.ID, tab.ID, leaf.PaneID) {
+			h.scrollPostPending = false
+			return
+		}
+		h.scrollPostPending = false
+		nextScrolled, nextOffset, nextHeading := h.scrollPending, h.scrollPendingOff, h.scrollPendingHead
+		if h.scrolled != nil && h.scrolled.Peek() != nextScrolled {
+			h.scrolled.Set(nextScrolled)
+		}
+		if h.scrollSpyTarget != leaf.PaneID || h.scrollSpyOffset != nextOffset || h.scrollSpyHeading != nextHeading {
+			h.scrollSpyTarget, h.scrollSpyOffset, h.scrollSpyHeading = leaf.PaneID, nextOffset, nextHeading
+			if h.scrollSpyRev != nil {
+				h.scrollSpyRev.Set(h.scrollSpyRev.Peek() + 1)
+			}
+		}
+	}
+	if h.ctx != nil {
+		h.ctx.Post(apply)
+	} else {
+		h.postUI(apply)
+	}
+}
+
+func clampSourceOffset(offset, length int) int {
+	if offset < 0 {
+		return 0
+	}
+	if offset > length {
+		return length
+	}
+	return offset
+}
+
+func sourceCursorOffset(source string, line, col int) int {
+	offset := lineOffset(source, max(line, 0)+1) + max(col, 0)
+	return clampSourceOffset(offset, len(source))
+}
+
+func scrollSpyResolveHeading(headings []richtext.HeadingItem, prevIdx int, readY, hysteresis float32, topY func(int) float32) int {
+	if len(headings) == 0 || topY == nil {
+		return -1
+	}
+	if prevIdx < 0 || prevIdx >= len(headings) {
+		active := 0
+		for i := range headings {
+			if topY(i) <= readY+scrollSpyEps {
+				active = i
+			}
+		}
+		return active
+	}
+	downIdx, upIdx := 0, 0
+	for i := range headings {
+		y := topY(i)
+		if y <= readY-hysteresis+scrollSpyEps {
+			downIdx = i
+		}
+		if y <= readY+hysteresis+scrollSpyEps {
+			upIdx = i
+		}
+	}
+	if prevIdx < downIdx {
+		return downIdx
+	}
+	if prevIdx > upIdx {
+		return upIdx
+	}
+	return prevIdx
+}
+
+func scrollSpyViewportHeading(headings []richtext.HeadingItem, prevIdx int, v richtext.Viewport) int {
+	if len(headings) == 0 || v.Rect.H <= 0 || len(v.Paragraphs) == 0 {
+		return -1
+	}
+	firstIdx, firstStart := v.Paragraphs[0].Index, v.Paragraphs[0].SourceStart
+	lastIdx, lastEnd := v.Paragraphs[0].Index, v.Paragraphs[0].SourceEnd
+	for _, paragraph := range v.Paragraphs[1:] {
+		if paragraph.Index < firstIdx {
+			firstIdx = paragraph.Index
+		}
+		if paragraph.SourceStart < firstStart {
+			firstStart = paragraph.SourceStart
+		}
+		if paragraph.Index > lastIdx {
+			lastIdx = paragraph.Index
+		}
+		if paragraph.SourceEnd > lastEnd {
+			lastEnd = paragraph.SourceEnd
+		}
+	}
+	readY := v.Rect.Y + v.Rect.H*theme.DefaultMotion().ScrollSpyRatio
+	topY := func(i int) float32 {
+		heading := headings[i]
+		for _, paragraph := range v.Paragraphs {
+			if paragraph.Index == heading.Paragraph ||
+				(paragraph.SourceStart <= heading.SourceStart && heading.SourceStart < paragraph.SourceEnd) {
+				return paragraph.Rect.Y
+			}
+		}
+		if heading.Paragraph < firstIdx || heading.SourceStart < firstStart {
+			return float32(math.Inf(-1))
+		}
+		if heading.Paragraph > lastIdx || heading.SourceStart >= lastEnd {
+			return float32(math.Inf(1))
+		}
+		return float32(math.Inf(1))
+	}
+	return scrollSpyResolveHeading(headings, prevIdx, readY, scrollSpyHysteresis, topY)
+}
+
+func scrollSpySourceHeading(headings []richtext.HeadingItem, prevIdx int, source string, scrollY, viewportHeight float64, lineTop func(int) float64) int {
+	if len(headings) == 0 || viewportHeight <= 0 || lineTop == nil {
+		return -1
+	}
+	readY := float32(scrollY + viewportHeight*float64(theme.DefaultMotion().ScrollSpyRatio))
+	topY := func(i int) float32 {
+		line0, _ := sourceLineColumn(source, headings[i].SourceStart)
+		return float32(lineTop(line0))
+	}
+	return scrollSpyResolveHeading(headings, prevIdx, readY, scrollSpyHysteresis, topY)
+}
+
+func (h *windowHost) activePaneID() string {
+	win := h.ctrl.App().Window(h.id)
+	if win == nil || win.ActiveTab() == nil {
+		return ""
+	}
+	if leaf := win.ActiveTab().FocusedLeaf(); leaf != nil {
+		return leaf.PaneID
+	}
+	return ""
+}
+
+func (h *windowHost) scrollSpyOffsetFor(md *shell.ManagedDoc) int {
+	if md == nil || md.Doc == nil {
+		return 0
+	}
+	source := md.Doc.Source()
+	if h.scrolled.Peek() && h.scrollSpyOffset >= 0 && h.scrollSpyTarget == h.activePaneID() {
+		return clampSourceOffset(h.scrollSpyOffset, len(source))
+	}
+	if win := h.ctrl.App().Window(h.id); win != nil && win.ActiveTab() != nil {
+		if leaf := win.ActiveTab().FocusedLeaf(); leaf != nil && leaf.DocKey == md.CanonicalKey() &&
+			leaf.Mode == shell.PaneSource {
+			if session := md.SourceSession(); session != nil && session.Active() {
+				pos := session.State.CursorPos()
+				return sourceCursorOffset(source, pos.Line, pos.Col)
+			}
+		}
+	}
+	return clampSourceOffset(md.Doc.SourceSelection().Caret.Offset, len(source))
+}
+
+func (h *windowHost) syncScrollSpy(md *shell.ManagedDoc, paneID string, sourceOffset int, headings []richtext.HeadingItem) {
+	if md == nil || md.Doc == nil {
+		return
+	}
+	source := md.Doc.Source()
+	sourceOffset = clampSourceOffset(sourceOffset, len(source))
+	h.scrollGeneration++
+	h.scrollPostPending = false
+	h.scrollPending = false
+	h.scrollPendingOff = 0
+	h.scrollPendingHead = -1
+	h.scrollSpyHeading = activeHeading(headings, source, sourceOffset)
+	h.scrollSpyOffset = sourceOffset
+	if paneID != "" {
+		h.scrollSpyTarget = paneID
+	}
+	if h.scrollSpyRev != nil {
+		h.scrollSpyRev.Set(h.scrollSpyRev.Peek() + 1)
+	}
 }
 
 func (a *App) window() *mygo.Window { a.mu.Lock(); defer a.mu.Unlock(); return a.win }
@@ -429,13 +697,14 @@ func (h *windowHost) view() {
 	ui.Dynamic(func() {
 		_ = h.layoutRev.Get()
 		h.editors = map[string]ui.Element{}
-		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip)).
+		ui.ZStack().Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip)).
 			OnFileDrop(func(files []string) { h.ctrl.HandleFileDrop(files) }).Children(func() {
-			if win.Sidebar.Visible {
-				h.sidebar(win)
-			}
-			ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.Height(style.Fill),
-				style.Background(h.canvasColor())).Children(func() { h.topBar(win); h.workspaceZ(win) })
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
+				if win.Sidebar.Visible { h.sidebar(win) }
+				ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinWidth(0), style.Height(style.Fill),
+					style.Background(h.canvasColor())).Children(func() { h.topBar(win); h.workspaceZ(win) })
+			})
+			h.paletteOverlay()
 		})
 	})
 }
@@ -700,6 +969,12 @@ func (h *windowHost) closeTab(id string) {
 	h.ctrl.CloseTabIn(h.id, id); h.syncWindowsNative()
 }
 
+func (h *windowHost) closePane(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {
+	if win == nil || tab == nil || leaf == nil { return }
+	if !h.confirmCloseTargets(h, h.ctrl.DirtyTargetsForClosePane(win.ID, tab.ID, leaf.PaneID)) { return }
+	h.ctrl.ClosePaneIn(win.ID, tab.ID, leaf.PaneID); h.syncWindowsNative()
+}
+
 func (h *windowHost) startTitleEdit(win *shell.WindowState, key string, md *shell.ManagedDoc) {
 	if h.renaming.Peek() {
 		return
@@ -830,7 +1105,7 @@ func (h *windowHost) workspaceZ(win *shell.WindowState) {
 		ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.MinWidth(0)).Children(func() {
 			h.workspace(win, win.ActiveTab())
 		})
-		ui.Dynamic(func() { _ = h.metaRev.Get(); h.rail(win) })
+		ui.Dynamic(func() { _ = h.metaRev.Get(); _ = h.scrollSpyRev.Get(); h.rail(win) })
 		ui.Dynamic(func() {
 			_ = h.metaRev.Get()
 			md := h.activeDoc(win)
@@ -847,11 +1122,6 @@ func (h *windowHost) workspaceZ(win *shell.WindowState) {
 			}
 		})
 		ui.Dynamic(func() { _ = h.metaRev.Get(); h.toast() })
-		ui.Dynamic(func() {
-			if h.palette.open.Get() {
-				h.paletteOverlay()
-			}
-		})
 		ui.Dynamic(func() {
 			if h.findBar.open.Get() {
 				h.findOverlay()

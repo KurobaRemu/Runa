@@ -26,9 +26,9 @@ func (h *windowHost) split(win *shell.WindowState, tab *shell.TabState, node *sh
 		h.persistSplitRatio(node, ratio)
 		first := func() { h.split(win, tab, node.First) }; second := func() { h.split(win, tab, node.Second) }
 		if node.Axis == shell.SplitVertical {
-			ui.SplitVerticalPercent(ratio, first, second).Style(style.Width(style.Fill), style.Height(style.Fill))
+			ui.SplitVerticalPercent(ratio, first, second).Reset(50).Style(style.Width(style.Fill), style.Height(style.Fill))
 		} else {
-			ui.SplitPercent(ratio, first, second).Style(style.Width(style.Fill), style.Height(style.Fill))
+			ui.SplitPercent(ratio, first, second).Reset(50).Style(style.Width(style.Fill), style.Height(style.Fill))
 		}
 		return
 	}
@@ -66,6 +66,28 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 					}
 					return h.ctrl.HandleImagePasteKey(leaf.DocKey, leaf.Mode, ev.Key, ev.Mods)
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
+				view.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+					source := md.Doc.Source()
+					pos := session.State.CursorPos()
+					caret := sourceCursorOffset(source, pos.Line, pos.Col)
+					scrollY, viewportHeight := session.State.ScrollY(), session.State.ViewportHeight()
+					headings := md.Doc.Outline()
+					heading := activeHeading(headings, source, caret)
+					offset := caret
+					if scrollY > 0.5 {
+						prev := h.scrollSpyHeading
+						if h.scrollSpyTarget != leaf.PaneID {
+							prev = -1
+						}
+						heading = scrollSpySourceHeading(headings, prev, source, scrollY, viewportHeight, session.State.LineTop)
+						if heading >= 0 && heading < len(headings) {
+							offset = headings[heading].SourceStart
+						} else {
+							heading = activeHeading(headings, source, caret)
+						}
+					}
+					h.scheduleScrollState(win, tab, leaf, scrollY > 0.5, offset, heading)
+				})
 				h.editors[leaf.PaneID] = view
 				h.sourceEditors[leaf.PaneID] = true
 				ui.Effect(func() {
@@ -122,18 +144,42 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 						Spelling:     h.spellingOptions(leaf.DocKey, md),
 						OnViewport: func(v richtext.Viewport) {
 							if imageSource != nil { imageSource.SetViewport(v) }
-							scrolled := v.Scroll > 0.5
-							if h.scrolled.Peek() == scrolled {
-								return
+							if v.Rect.H > 0 {
+								h.lastViewportH = v.Rect.H
 							}
-							h.ctx.Post(func() {
-								if h.scrolled.Peek() != scrolled {
-									h.scrolled.Set(scrolled)
+							fallback := md.Doc.SourceSelection().Caret.Offset
+							headings := md.Doc.Outline()
+							source := md.Doc.Source()
+							scrolled := v.Scroll > 0.5
+							heading := activeHeading(headings, source, fallback)
+							offset := fallback
+							if scrolled {
+								prev := h.scrollSpyHeading
+								if h.scrollSpyTarget != leaf.PaneID {
+									prev = -1
 								}
-							})
+								heading = scrollSpyViewportHeading(headings, prev, v)
+								if heading >= 0 && heading < len(headings) {
+									offset = headings[heading].SourceStart
+								} else {
+									heading = activeHeading(headings, source, fallback)
+								}
+							}
+							h.scheduleScrollState(win, tab, leaf, scrolled, offset, heading)
 						},
 					})
 				}).Style(style.Width(style.Fill), style.Height(style.Fill))
+				ed.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
+					if h.scrolled.Peek() || (h.scrollPostPending && h.scrollPending) {
+						return
+					}
+					caret := md.Doc.SourceSelection().Caret.Offset
+					if caret == h.scrollSpyOffset && h.scrollSpyTarget == leaf.PaneID {
+						return
+					}
+					heading := activeHeading(md.Doc.Outline(), md.Doc.Source(), caret)
+					h.scheduleScrollState(win, tab, leaf, false, caret, heading)
+				})
 				h.editors[leaf.PaneID] = ed
 				delete(h.sourceEditors, leaf.PaneID)
 				ui.Effect(func() {
@@ -168,18 +214,63 @@ func (h *windowHost) invalidateEditor() {
 func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {
 	ui.Dynamic(func() {
 		_ = h.metaRev.Get()
-		mode := i18n.ToolbarPreview; if leaf.Mode == shell.PaneSource { mode = i18n.ToolbarSourceMode }
-		text := fmt.Sprintf("%s · %s", h.ctrl.Title(tab), i18n.T(h.ctrl.Language(), mode)); focused := tab.FocusedPaneID == leaf.PaneID
-		bg := func() style.Color { if focused { return h.pal.Get().Surface }; return h.pal.Get().Canvas }
-		fg := func() style.Color { if focused { return h.pal.Get().TextSecondary }; return h.pal.Get().TextMuted }
+		lang := h.ctrl.Language()
+		md := h.ctrl.Document(leaf.DocKey)
+		title := ""
+		if md != nil { title = md.Title() }
+		mode := i18n.ToolbarPreview
+		if leaf.Mode == shell.PaneSource { mode = i18n.ToolbarSourceMode }
+		focused := tab.FocusedPaneID == leaf.PaneID
+		bg := func() style.Color {
+			if focused { return h.pal.Get().Surface }
+			return h.pal.Get().Canvas
+		}
+		fg := func() style.Color {
+			if focused { return h.pal.Get().Text }
+			return h.pal.Get().TextMuted
+		}
+		accent := func() style.Color {
+			if focused { return h.pal.Get().ActivePaneAccent }
+			return style.Transparent
+		}
+		closeTip := i18n.T(lang, i18n.PaneClose)
 		ui.Row().Style(style.Width(style.Fill), style.Height(paneHeaderHeight), style.Shrink(0), style.Align(style.Center),
-			style.Padding(0, 10, 0, 10), style.Background(bg), style.BorderWidth(0, 0, 1, 0),
+			style.Background(bg), style.BorderWidth(0, 0, 1, 0),
 			style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle })).KeepFocus().OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress {
 				h.focusLeaf(win, tab, leaf)
 				if ed, ok := h.editors[leaf.PaneID]; ok { ed.Focus() }
 			}
-		}).Children(func() { ui.Text(text).Style(style.FontSize(11), style.TextColor(fg), style.SingleLine(true)) })
+		}).Children(func() {
+			ui.Box().Style(style.Width(2), style.Height(style.Fill), style.Shrink(0), style.Background(accent))
+			ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill), style.Align(style.Center), style.Gap(6),
+				style.Padding(0, 8, 0, 8)).Children(func() {
+				ui.Text(title).Style(style.FontSize(11), style.SingleLine(true), style.Grow(1), style.TextColor(fg),
+					style.FontWeight(func() style.Weight {
+						if focused {
+							return style.Medium
+						}
+						return style.Regular
+					}))
+				ui.Text(i18n.T(lang, mode)).Style(style.FontSize(10), style.NoWrap(true), style.Shrink(0),
+					style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
+				closeBtn := ui.ButtonBase().Label(closeTip).Tooltip(closeTip).KeepFocus().OnClick(func() {
+					h.closePane(win, tab, leaf)
+				}).Style(style.Width(20), style.Height(20), style.Shrink(0), style.Radius(h.metrics.RadiusInner),
+					style.Align(style.Center), style.Justify(style.Center), style.Background(style.Transparent),
+					style.Dynamic(func() style.Attr {
+						pal := h.pal.Get()
+						return style.Of(
+							style.Hover(style.Background(pal.StateHover)),
+							style.Pressed(style.Background(pal.StatePressed)),
+						)
+					}))
+				closeBtn.Children(func() {
+					ui.Icon(iconClose).Style(style.Width(10), style.Height(10),
+						style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
+				})
+			})
+		})
 	})
 }
 
@@ -248,7 +339,11 @@ func headingTitle(h richtext.HeadingItem) string { return strings.TrimSpace(h.Te
 
 func (h *windowHost) focusLeaf(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {
 	if win == nil || tab == nil || leaf == nil || tab.FocusedPaneID == leaf.PaneID { return }
-	if h.ctrl.App().FocusPane(win.ID, tab.ID, leaf.PaneID) == nil { h.bump(h.metaRev) }
+	if h.ctrl.App().FocusPane(win.ID, tab.ID, leaf.PaneID) == nil {
+		h.lastActiveTabID, h.lastActivePaneID, h.lastActiveMode = tab.ID, leaf.PaneID, leaf.Mode
+		h.resetScrollState()
+		h.bump(h.metaRev)
+	}
 }
 
 func (h *windowHost) configureSourceSession(key string, session *richtext.SourceModeSession) {
@@ -294,6 +389,13 @@ func (h *windowHost) jumpActiveDocument(key string, sourceOffset, paragraphIdx, 
 				line0 = line1Based - 1
 			}
 			session.State.GoTo(editor.Pos{Line: max(0, line0), Col: max(0, col)})
+			if !lineJump {
+				if vh := session.State.ViewportHeight(); vh > 0 {
+					targetY := max(float64(0), session.State.LineTop(max(0, line0))-vh*float64(theme.DefaultMotion().ScrollSpyRatio))
+					session.State.SetScrollY(targetY)
+				}
+			}
+			h.syncScrollSpy(md, leaf.PaneID, sourceOffset, md.Doc.Outline())
 			if ed, ok := h.editors[leaf.PaneID]; ok {
 				ed.Focus()
 			}
@@ -308,12 +410,20 @@ func (h *windowHost) jumpActiveDocument(key string, sourceOffset, paragraphIdx, 
 	point := richtext.SourcePoint{Offset: sourceOffset}
 	md.Doc.SetSourceSelection(richtext.SourceSelection{Anchor: point, Caret: point})
 	if paragraphIdx >= 0 {
-		align := richtext.ScrollCenter
 		if lineJump {
-			align = richtext.ScrollNearest
+			md.Doc.ScrollToParagraph(paragraphIdx, richtext.ScrollNearest)
+		} else {
+			md.Doc.ScrollToParagraph(paragraphIdx, richtext.ScrollStart)
+			if h.lastViewportH > 0 {
+				md.Doc.ScrollBy(-h.lastViewportH * theme.DefaultMotion().ScrollSpyRatio)
+			}
 		}
-		md.Doc.ScrollToParagraph(paragraphIdx, align)
 	}
+	paneID := ""
+	if leaf != nil {
+		paneID = leaf.PaneID
+	}
+	h.syncScrollSpy(md, paneID, sourceOffset, md.Doc.Outline())
 	h.focusActiveEditor()
 	h.bump(h.metaRev)
 }

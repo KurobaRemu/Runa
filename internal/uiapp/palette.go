@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync/atomic"
+	"unicode"
 
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/keymap"
@@ -55,6 +56,7 @@ type paletteState struct {
 	err       bool
 	total     int
 	trunc     bool
+	restoreFocus bool
 	cancel    context.CancelFunc
 	searchID  atomic.Int64
 	fileID    atomic.Int64
@@ -75,7 +77,7 @@ func newPaletteState() paletteState {
 	return paletteState{
 		open: ui.NewSignal(false), query: ui.NewSignal(""), selected: ui.NewSignal(0),
 		results: ui.NewSignalFunc[[]paletteResult](nil, nil), loading: ui.NewSignal(false),
-		launch: ui.NewSignal(paletteQuickOpen),
+		launch: ui.NewSignal(paletteQuickOpen), restoreFocus: true,
 	}
 }
 
@@ -90,6 +92,7 @@ func (h *windowHost) openPalette(mode paletteMode) {
 	h.palette.selected.Set(0)
 	h.palette.results.Set(nil)
 	h.palette.total, h.palette.trunc = 0, false
+	h.palette.restoreFocus = true
 	h.palette.open.Set(true)
 	h.refreshPalette(true)
 	h.loadPaletteFiles(true)
@@ -287,13 +290,20 @@ func (h *windowHost) closePalette(focus bool) {
 		if focus { h.focusActiveEditor() }
 		return
 	}
-	h.cancelPaletteSearch()
+	h.palette.restoreFocus = focus
 	h.palette.open.Set(false)
+	h.onPaletteClosed()
+}
+func (h *windowHost) onPaletteClosed() {
+	h.cancelPaletteSearch()
 	h.palette.results.Set(nil)
 	h.palette.loading.Set(false)
 	h.palette.total, h.palette.trunc = 0, false
 	h.publishPalette()
-	if focus { h.focusActiveEditor() }
+	if h.palette.restoreFocus {
+		h.palette.restoreFocus = false
+		h.focusActiveEditor()
+	}
 }
 func (h *windowHost) previewPalette() {
 	results := h.palette.results.Peek()
@@ -353,33 +363,127 @@ func (h *windowHost) palettePlaceholder() i18n.Key {
 	}
 }
 
+func paletteModeIcon(mode paletteMode) *ui.SVG {
+	switch mode {
+	case paletteHeading:
+		return iconHeading
+	case paletteCommand:
+		return iconCommand
+	case paletteSearch:
+		return iconSearch
+	default:
+		return iconDoc
+	}
+}
+
+func paletteResultIcon(mode paletteMode, result paletteResult) *ui.SVG {
+	if mode == paletteSearch {
+		switch result.kind {
+		case search.MatchFilename:
+			return iconDoc
+		case search.MatchHeading:
+			return iconHeading
+		case search.MatchBody:
+			return iconSearch
+		}
+	}
+	switch result.tag {
+	case i18n.PaletteTagHeading:
+		return iconHeading
+	case i18n.PaletteTagCommand:
+		return iconCommand
+	case i18n.PaletteTagFilename, i18n.PaletteTagBody:
+		return iconSearch
+	case i18n.PaletteTagFile, i18n.PaletteTagRecent:
+		return iconDoc
+	}
+	return paletteModeIcon(mode)
+}
+
+func paletteFuzzyMatches(query, title string) []bool {
+	target := []rune(title)
+	matched := make([]bool, len(target))
+	want := []rune(strings.TrimSpace(query))
+	if len(want) == 0 || len(target) == 0 {
+		return matched
+	}
+	at := 0
+	for _, queryRune := range want {
+		found := false
+		for ; at < len(target); at++ {
+			if unicode.ToLower(target[at]) != unicode.ToLower(queryRune) {
+				continue
+			}
+			matched[at], at, found = true, at+1, true
+			break
+		}
+		if !found {
+			return make([]bool, len(target))
+		}
+	}
+	return matched
+}
+
+func (h *windowHost) paletteTitle(result paletteResult, query string, selected bool) ui.Element {
+	runes := []rune(result.title)
+	matched := paletteFuzzyMatches(query, result.title)
+	color := func() style.Color {
+		if selected {
+			return h.pal.Get().Text
+		}
+		return h.pal.Get().TextSecondary
+	}
+	return ui.RichText(func() {
+		for start := 0; start < len(runes); {
+			end := start + 1
+			for end < len(runes) && matched[end] == matched[start] {
+				end++
+			}
+			part := string(runes[start:end])
+			if matched[start] {
+				ui.Text(part).Style(style.FontWeight(style.Semibold),
+					style.TextColor(func() style.Color { return h.pal.Get().Accent }))
+			} else {
+				ui.Text(part).Style(style.TextColor(color))
+			}
+			start = end
+		}
+	}).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1))
+}
+
 func (h *windowHost) paletteOverlay() {
-	ui.Shortcut(0, ui.KeyEscape, func() {
-		if h.palette.open.Peek() { h.closePalette(true) }
+	ui.Watch(h.palette.open.Get, func(open, was bool) {
+		if !open && was {
+			h.onPaletteClosed()
+		}
 	})
-	ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0),
-		style.Background(func() style.Color { return h.pal.Get().BackdropScrim })).OnPointer(func(ev ui.PointerEvent) {
-		if ev.Kind == ui.PointerPress { h.closePalette(true) }
-	}).Children(func() {
-		ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(style.Percent(18)),
-			style.Justify(style.Center)).Children(func() {
-			ui.Watch(func() string { return h.palette.query.Get() }, func(string, string) { h.onPaletteQuery() })
-			outer := ui.Column().Style(style.Width(func() float32 {
-				_ = h.palette.query.Get()
-				_ = h.palette.launch.Get()
-				return h.paletteWidth()
+	ui.DialogBase(h.palette.open, func(backdrop, panel ui.Element) {
+		backdrop.Style(style.Align(style.Center), style.Justify(style.Start),
+			style.Background(func() style.Color { return h.pal.Get().BackdropScrim }))
+		panelWidth := func() float32 {
+			_ = h.palette.query.Get()
+			_ = h.palette.launch.Get()
+			return h.paletteWidth()
+		}
+		panel.Style(style.Position(style.Absolute), style.Top(style.Percent(18)),
+			style.Left(func() float32 {
+				if h.ctx == nil {
+					return 0
+				}
+				return max((h.ctx.Size().Get().Width-panelWidth())/2, 0)
 			}), style.Shrink(0), style.Padding(1), style.Radius(h.metrics.RadiusModal),
-				style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
-				style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationModal) }))
-			outer.OnPointer(func(ui.PointerEvent) {}).KeepFocus().Children(func() {
-				ui.Column().Style(style.Width(style.Fill), style.Radius(h.metrics.RadiusModal-1),
-					style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
-					style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
-					style.Overflow(style.Clip)).Children(func() {
-					h.paletteInputRow()
-					h.paletteList()
-					h.paletteFooter()
-				})
+			style.Width(panelWidth),
+			style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
+			style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationModal) }))
+		panel.KeepFocus().Children(func() {
+			ui.Watch(func() string { return h.palette.query.Get() }, func(string, string) { h.onPaletteQuery() })
+			ui.Column().Style(style.Width(style.Fill), style.Radius(h.metrics.RadiusModal-1),
+				style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
+				style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
+				style.Overflow(style.Clip)).Children(func() {
+				h.paletteInputRow()
+				h.paletteList()
+				h.paletteFooter()
 			})
 		})
 	})
@@ -388,7 +492,13 @@ func (h *windowHost) paletteInputRow() {
 	lang := h.ctrl.Language()
 	ui.Row().Style(style.Width(style.Fill), style.Height(50), style.Shrink(0), style.Align(style.Center),
 		style.Gap(10), style.Padding(0, 16, 0, 16), style.BorderWidth(0, 0, 1, 0),
-		style.BorderColor(func() style.Color { return h.pal.Get().Border })).OnPointer(func(ui.PointerEvent) {}).Children(func() {
+		style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle })).OnPointer(func(ui.PointerEvent) {}).Children(func() {
+		ui.Dynamic(func() {
+			_ = h.palette.query.Get()
+			_ = h.palette.launch.Get()
+			ui.Icon(paletteModeIcon(h.effectivePaletteMode())).Style(style.Width(15), style.Height(15),
+				style.Shrink(0), style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
+		})
 		input := ui.TextInput(h.palette.query).
 			Placeholder(func() string {
 				_ = h.palette.query.Get()
@@ -397,10 +507,17 @@ func (h *windowHost) paletteInputRow() {
 			}).
 			OnSubmit(h.activatePalette).
 			OnTextKey(func(key ui.TextKey) bool {
+				if key.Mods == ui.Ctrl {
+					switch key.Key {
+					case ui.KeyN, ui.KeyJ:
+						h.movePalette(1)
+						return true
+					case ui.KeyP, ui.KeyK:
+						h.movePalette(-1)
+						return true
+					}
+				}
 				switch key.Key {
-				case ui.KeyEscape:
-					h.closePalette(true)
-					return true
 				case ui.KeyUp:
 					h.movePalette(-1)
 					return true
@@ -412,13 +529,17 @@ func (h *windowHost) paletteInputRow() {
 			})
 		input.Label(i18n.T(lang, i18n.PaletteQuickOpenPlaceholder)).AutoFocus()
 		input.Style(style.Grow(1), style.Height(30), style.FontSize(14.5), style.Padding(0, 2, 0, 2),
-			style.Background(style.Transparent))
+			style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent),
+			style.Focused(style.BorderColor(style.Transparent)), style.FocusVisible(style.BorderColor(style.Transparent)))
 	})
 }
 func (h *windowHost) paletteList() {
 	lang := h.ctrl.Language()
 	ui.ScrollView().Style(style.Width(style.Fill), style.MaxHeight(290), style.Shrink(0)).Children(func() {
 		ui.Dynamic(func() {
+			_ = h.palette.query.Get()
+			_ = h.palette.launch.Get()
+			query := paletteQuery(h.effectivePaletteMode(), h.palette.query.Peek())
 			ui.Column().Style(style.Width(style.Fill), style.Gap(1), style.Padding(6, 0, 6, 0)).Children(func() {
 				h.palette.rows = h.palette.rows[:0]
 				results, selected := h.palette.results.Get(), h.palette.selected.Get()
@@ -442,7 +563,7 @@ func (h *windowHost) paletteList() {
 							style.Padding(6, 10, 2, 10), style.FontWeight(style.Medium),
 							style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
 					}
-					h.palette.rows = append(h.palette.rows, h.paletteRow(i, result, selected == i))
+					h.palette.rows = append(h.palette.rows, h.paletteRow(i, result, query, selected == i))
 				}
 			})
 		})
@@ -455,7 +576,7 @@ func paletteGroup(kind search.MatchKind) i18n.Key {
 	default: return i18n.PaletteTagBody
 	}
 }
-func (h *windowHost) paletteRow(index int, result paletteResult, selected bool) ui.Element {
+func (h *windowHost) paletteRow(index int, result paletteResult, query string, selected bool) ui.Element {
 	lang := h.ctrl.Language()
 	row := ui.ButtonBase().Label(result.title).KeepFocus().OnClick(func() {
 		h.palette.selected.Set(index)
@@ -466,18 +587,28 @@ func (h *windowHost) paletteRow(index int, result paletteResult, selected bool) 
 	if selected {
 		row.Style(style.Background(func() style.Color { return h.pal.Get().StateSelected }))
 	} else {
-		row.Style(style.Hover(style.Background(style.Palette.SurfaceHover)))
+		row.Style(style.Dynamic(func() style.Attr {
+			pal := h.pal.Get()
+			return style.Of(
+				style.Background(style.Transparent),
+				style.Hover(style.Background(pal.StateHover)),
+				style.Pressed(style.Background(pal.StatePressed)),
+			)
+		}))
 	}
 	row.Children(func() {
+		ui.Icon(paletteResultIcon(h.effectivePaletteMode(), result)).Style(style.Width(14), style.Height(14),
+			style.Shrink(0), style.TextColor(func() style.Color {
+				if selected {
+					return h.pal.Get().Accent
+				}
+				return h.pal.Get().TextMuted
+			}))
 		ui.Text(i18n.T(lang, result.tag)).Style(style.FontSize(10.5), style.NoWrap(true), style.Shrink(0),
 			style.Padding(1, 6, 1, 6), style.Radius(4),
 			style.Background(func() style.Color { return h.pal.Get().StateHover }),
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
-		ui.Text(result.title).Style(style.FontSize(13), style.SingleLine(true), style.Grow(1),
-			style.TextColor(func() style.Color {
-				if selected { return h.pal.Get().Text }
-				return h.pal.Get().TextSecondary
-			}))
+		h.paletteTitle(result, query, selected)
 		if result.detail != "" {
 			ui.Text(result.detail).Style(style.FontSize(11), style.SingleLine(true), style.MaxWidth(220),
 				style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
@@ -505,7 +636,7 @@ func (h *windowHost) paletteFooter() {
 	ui.Row().Style(style.Width(style.Fill), style.Height(30), style.Shrink(0), style.Align(style.Center),
 		style.Padding(0, 14, 0, 14), style.BorderWidth(1, 0, 0, 0),
 		style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle })).Children(func() {
-		ui.Text(i18n.T(lang, i18n.PaletteCancelHint)).Style(style.FontSize(10.5),
+		ui.Text(i18n.T(lang, i18n.PaletteNavHint)).Style(style.FontSize(10.5),
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
 		ui.Spacer()
 		ui.Text(func() string {

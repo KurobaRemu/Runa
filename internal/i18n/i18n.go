@@ -106,6 +106,7 @@ const (
 	PaletteResultSingular          Key = "palette.result_singular"
 	PaletteLoading                 Key = "palette.loading"
 	PaletteCancelHint              Key = "palette.cancel_hint"
+	PaletteNavHint                 Key = "palette.nav_hint"
 	PaletteTagFile                 Key = "palette.tag_file"
 	PaletteTagRecent               Key = "palette.tag_recent"
 	PaletteTagHeading              Key = "palette.tag_heading"
@@ -120,6 +121,7 @@ const (
 	FindNext              Key = "find.next"
 	FindPrevious          Key = "find.previous"
 	FindClose             Key = "find.close"
+	FindToggleReplace     Key = "find.toggle_replace"
 	FindCaseSensitive     Key = "find.case_sensitive"
 	FindCaseShort         Key = "find.case_short"
 	FindWholeWord         Key = "find.whole_word"
@@ -268,6 +270,7 @@ const (
 	ToolbarSplitView         Key = "toolbar.split_view"
 	ToolbarPreview           Key = "toolbar.preview"
 	ToolbarToggleSidebar     Key = "toolbar.toggle_sidebar"
+	PaneClose                Key = "pane.close"
 	DialogCancel             Key = "dialog.cancel"
 	DialogOK                 Key = "dialog.ok"
 	DialogSave               Key = "dialog.save"
@@ -370,6 +373,7 @@ var entries = []entry{
 	{PaletteResultSingular, "1 result", "1 条结果"},
 	{PaletteLoading, "Searching…", "正在搜索…"},
 	{PaletteCancelHint, "Esc to cancel", "Esc 取消"},
+	{PaletteNavHint, "> Commands · @ Headings · ↑↓ Navigate · ↵ Open · Esc Close", "> 命令 · @ 标题 · ↑↓ 导航 · ↵ 打开 · Esc 关闭"},
 	{PaletteTagFile, "File", "文件"},
 	{PaletteTagRecent, "Recent", "最近"},
 	{PaletteTagHeading, "Heading", "标题"},
@@ -381,6 +385,7 @@ var entries = []entry{
 	{FindNext, "Next match", "下一个匹配"},
 	{FindPrevious, "Previous match", "上一个匹配"},
 	{FindClose, "Close find bar", "关闭查找栏"},
+	{FindToggleReplace, "Toggle replace", "切换替换"},
 	{FindCaseSensitive, "Match case", "区分大小写"},
 	{FindCaseShort, "Aa", "Aa"},
 	{FindWholeWord, "Whole word", "全词匹配"},
@@ -504,6 +509,7 @@ var entries = []entry{
 	{ToolbarSplitView, "Split View", "分屏视图"},
 	{ToolbarPreview, "Preview", "预览"},
 	{ToolbarToggleSidebar, "Toggle Sidebar", "切换侧边栏"},
+	{PaneClose, "Close pane", "关闭分屏"},
 	{DialogCancel, "Cancel", "取消"},
 	{DialogOK, "OK", "确定"},
 	{DialogSave, "Save", "保存"},

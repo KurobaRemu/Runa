@@ -266,6 +266,10 @@ func (h *windowHost) findCountText() string {
 	}
 	return fmt.Sprintf(i18n.T(lang, i18n.FindCountCurrent), h.findBar.current, h.findBar.count)
 }
+func (h *windowHost) findCountError() bool {
+	return h.findBar.err != "" || (h.findBar.query.Peek() != "" && h.findBar.count == 0 && (h.findBar.source || h.findBar.done))
+}
+func (h *windowHost) findNavDisabled() bool { return h.findBar.count == 0 }
 func (h *windowHost) stepFind(delta int) {
 	if h.findBar.query.Peek() == "" { return }
 	if h.findBar.source {
@@ -335,8 +339,8 @@ func (h *windowHost) findOverlay() {
 	})
 	ui.Row().Style(style.Position(style.Absolute), style.Right(16), style.Top(10),
 		style.Width(func() float32 {
-			if h.findBar.replaceShown.Get() { return 430 }
-			return 372
+			if h.findBar.replaceShown.Get() { return 484 }
+			return 438
 		}), style.Padding(1), style.Radius(h.metrics.RadiusModal),
 		style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
 		style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationPopover) })).Children(func() {
@@ -346,13 +350,12 @@ func (h *windowHost) findOverlay() {
 			style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder })).
 			Children(func() {
 				h.findQueryRow()
-				h.findOptionsRow()
 				ui.Show(h.findBar.replaceShown, h.findReplaceRow)
 				ui.Dynamic(func() {
 					_ = h.findBar.rev.Get()
 					if h.findBar.err != "" {
 						ui.Text(i18n.T(h.ctrl.Language(), h.findBar.err)).Style(style.FontSize(10.5),
-							style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
+							style.TextColor(func() style.Color { return h.pal.Get().SpellError }))
 					}
 				})
 			})
@@ -361,6 +364,8 @@ func (h *windowHost) findOverlay() {
 func (h *windowHost) findQueryRow() {
 	lang := h.ctrl.Language()
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(4)).Children(func() {
+		ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.Shrink(0),
+			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
 		input := ui.TextInput(h.findBar.query).
 			Placeholder(i18n.T(lang, i18n.DialogFindPlaceholder)).
 			OnTextKey(func(key ui.TextKey) bool {
@@ -375,38 +380,71 @@ func (h *windowHost) findQueryRow() {
 				return false
 			})
 		input.Label(i18n.T(lang, i18n.CommandFind)).AutoFocus()
-		input.Style(style.Grow(1), style.Height(24), style.FontSize(13), style.Padding(0, 6, 0, 6),
-			style.Radius(h.metrics.RadiusInner), style.Background(func() style.Color { return h.pal.Get().Surface }))
+		input.Style(style.Grow(1), style.Height(24), style.FontSize(13), style.Padding(0, 4, 0, 4),
+			style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent),
+			style.Focused(style.BorderColor(style.Transparent)), style.FocusVisible(style.BorderColor(style.Transparent)))
 		h.findBar.queryInput = input.Element
-		ui.Text(func() string { return h.findCountText() }).Style(style.FontSize(11),
-			style.FontFeatures("tnum"), style.MinWidth(42),
-			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
-		h.findIconButton(iconDown, i18n.FindNext, 0, func() { h.stepFind(1) })
-		h.findIconButton(iconDown, i18n.FindPrevious, 180, func() { h.stepFind(-1) })
-		h.findIconButton(iconClose, i18n.FindClose, 0, func() { h.closeFind(true) })
+		ui.Dynamic(func() {
+			_ = h.findBar.rev.Get()
+			_ = h.findBar.replaceShown.Get()
+			disabled, countError := h.findNavDisabled(), h.findCountError()
+			ui.Row().Style(style.Shrink(0), style.Align(style.Center), style.Gap(4)).Children(func() {
+				h.findOptionButton(i18n.FindCaseSensitive, i18n.FindCaseShort, h.findBar.caseSens.Get(), 0)
+				h.findOptionButton(i18n.FindWholeWord, i18n.FindWholeShort, h.findBar.wholeWord.Get(), 1)
+				if !h.findBar.source {
+					h.findOptionButton(i18n.FindRegex, i18n.FindRegexShort, h.findBar.regex.Get(), 2)
+				}
+				ui.Text(func() string { return h.findCountText() }).Style(style.FontSize(11),
+					style.FontFeatures("tnum"), style.MinWidth(42),
+					style.TextColor(func() style.Color {
+						pal := h.pal.Get()
+						if countError {
+							return pal.SpellError
+						}
+						return pal.TextMuted
+					}))
+				h.findIconButtonState(iconChevronUp, i18n.FindPrevious, 0, disabled, func() { h.stepFind(-1) })
+				h.findIconButtonState(iconChevronDown, i18n.FindNext, 0, disabled, func() { h.stepFind(1) })
+				rotation := float32(0)
+				if h.findBar.replaceShown.Peek() {
+					rotation = 90
+				}
+				h.findIconButton(iconChevronRight, i18n.FindToggleReplace, rotation, func() {
+					next := !h.findBar.replaceShown.Peek()
+					h.findBar.replaceShown.Set(next)
+					h.publishFind()
+					if !next && h.findBar.queryInput.Valid() {
+						h.findBar.queryInput.Focus()
+					}
+				})
+				h.findIconButton(iconClose, i18n.FindClose, 0, func() { h.closeFind(true) })
+			})
+		})
 	})
 }
 func (h *windowHost) findIconButton(icon *ui.SVG, key i18n.Key, rotation float32, fn func()) {
+	h.findIconButtonState(icon, key, rotation, false, fn)
+}
+func (h *windowHost) findIconButtonState(icon *ui.SVG, key i18n.Key, rotation float32, disabled bool, fn func()) {
 	tip := i18n.T(h.ctrl.Language(), key)
+	opacity := float32(1)
+	if disabled {
+		opacity = 0.38
+	}
 	button := ui.ButtonBase().Label(tip).Tooltip(tip).KeepFocus().OnClick(fn).Style(style.Width(22),
 		style.Height(22), style.Shrink(0), style.Radius(h.metrics.RadiusInner), style.Align(style.Center),
-		style.Justify(style.Center), style.Background(style.Transparent),
-		style.Hover(style.Background(style.Palette.SurfaceHover)))
+		style.Justify(style.Center), style.Background(style.Transparent), style.Opacity(opacity),
+		style.Dynamic(func() style.Attr {
+			pal := h.pal.Get()
+			return style.Of(
+				style.Hover(style.Background(pal.StateHover)),
+				style.Pressed(style.Background(pal.StatePressed)),
+			)
+		}))
+	button.Disabled(disabled)
 	button.Children(func() {
 		ui.Icon(icon).Style(style.Width(9), style.Height(9), style.Rotate(rotation),
 			style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
-	})
-}
-func (h *windowHost) findOptionsRow() {
-	ui.Dynamic(func() {
-		_ = h.findBar.rev.Get()
-		ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(4)).Children(func() {
-			h.findOptionButton(i18n.FindCaseSensitive, i18n.FindCaseShort, h.findBar.caseSens.Get(), 0)
-			h.findOptionButton(i18n.FindWholeWord, i18n.FindWholeShort, h.findBar.wholeWord.Get(), 1)
-			if !h.findBar.source {
-				h.findOptionButton(i18n.FindRegex, i18n.FindRegexShort, h.findBar.regex.Get(), 2)
-			}
-		})
 	})
 }
 func (h *windowHost) findOptionButton(name, short i18n.Key, active bool, which int) {
@@ -415,13 +453,29 @@ func (h *windowHost) findOptionButton(name, short i18n.Key, active bool, which i
 	button := ui.ButtonBase().Label(label).Tooltip(label).KeepFocus().OnClick(func() {
 		h.toggleFindOption(which)
 	}).Style(style.Height(20), style.MinWidth(24), style.Padding(0, 5, 0, 5), style.Radius(5),
+		style.BorderWidth(1),
 		style.Background(func() style.Color {
-			if active { return h.pal.Get().StateSelected }
+			if active { return h.pal.Get().AccentTintBg }
 			return style.Transparent
-		}), style.Hover(style.Background(style.Palette.SurfaceHover)))
+		}),
+		style.BorderColor(func() style.Color {
+			if active { return h.pal.Get().AccentTintBorder }
+			return style.Transparent
+		}),
+		style.Dynamic(func() style.Attr {
+			pal := h.pal.Get()
+			hover := pal.StateHover
+			if active {
+				hover = pal.AccentTintHover
+			}
+			return style.Of(
+				style.Hover(style.Background(hover)),
+				style.Pressed(style.Background(hover)),
+			)
+		}))
 	button.Children(func() {
 		ui.Text(i18n.T(lang, short)).Style(style.FontSize(10.5), style.TextColor(func() style.Color {
-			if active { return h.pal.Get().Text }
+			if active { return h.pal.Get().Accent }
 			return h.pal.Get().TextMuted
 		}))
 	})
@@ -429,6 +483,7 @@ func (h *windowHost) findOptionButton(name, short i18n.Key, active bool, which i
 func (h *windowHost) findReplaceRow() {
 	lang := h.ctrl.Language()
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(4)).Children(func() {
+		ui.Box().Style(style.Width(13), style.Height(1), style.Shrink(0))
 		input := ui.TextInput(h.findBar.replacement).
 			Placeholder(i18n.T(lang, i18n.FindReplacePlaceholder)).
 			OnTextKey(func(key ui.TextKey) bool {
@@ -443,8 +498,9 @@ func (h *windowHost) findReplaceRow() {
 				return false
 			})
 		input.Label(i18n.T(lang, i18n.FindReplacePlaceholder))
-		input.Style(style.Grow(1), style.Height(24), style.FontSize(13), style.Padding(0, 6, 0, 6),
-			style.Radius(h.metrics.RadiusInner), style.Background(func() style.Color { return h.pal.Get().Surface }))
+		input.Style(style.Grow(1), style.Height(24), style.FontSize(13), style.Padding(0, 4, 0, 4),
+			style.Background(style.Transparent), style.BorderWidth(0), style.BorderColor(style.Transparent),
+			style.Focused(style.BorderColor(style.Transparent)), style.FocusVisible(style.BorderColor(style.Transparent)))
 		h.findTextButton(i18n.DialogReplace, func() { h.replaceFind(false) })
 		h.findTextButton(i18n.DialogReplaceAll, func() { h.replaceFind(true) })
 	})
@@ -453,11 +509,18 @@ func (h *windowHost) findTextButton(key i18n.Key, fn func()) {
 	label := i18n.T(h.ctrl.Language(), key)
 	button := ui.ButtonBase().Label(label).KeepFocus().OnClick(fn).Style(style.Height(22),
 		style.Padding(0, 8, 0, 8), style.Radius(h.metrics.RadiusInner),
-		style.Background(func() style.Color { return h.pal.Get().Surface }),
-		style.Hover(style.Background(style.Palette.SurfaceHover)))
+		style.Background(func() style.Color { return h.pal.Get().AccentTintBg }),
+		style.BorderWidth(1),
+		style.BorderColor(func() style.Color { return h.pal.Get().AccentTintBorder }),
+		style.Dynamic(func() style.Attr {
+			pal := h.pal.Get()
+			hover := style.Background(pal.AccentTintHover)
+			border := style.BorderColor(pal.Accent.Alpha(0.45))
+			return style.Of(style.Hover(hover, border), style.Pressed(hover, border))
+		}))
 	button.Children(func() {
 		ui.Text(label).Style(style.FontSize(11),
-			style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
+			style.TextColor(func() style.Color { return h.pal.Get().Accent }))
 	})
 }
 func (h *windowHost) publishFind() {

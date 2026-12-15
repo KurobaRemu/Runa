@@ -10,26 +10,42 @@ import (
 	"strings"
 )
 
-const railTickHeight float32 = 2
+const (
+	railTickHeight float32 = 2
+	railMinStep    float32 = 4
+)
 
 type railTick struct { y, width float32; active bool }
 
 func railWidth(level int) float32 {
-	if level == 1 { return 18 }
-	if level == 2 { return 12 }
+	if level <= 0 { return 18 }
+	if level == 1 { return 12 }
 	return 8
 }
 func railTicks(headings []richtext.HeadingItem, source string, height float32, active int) []railTick {
-	if len(headings) == 0 || height <= 0 { return nil }
-	total := strings.Count(strings.ReplaceAll(source, "\r\n", "\n"), "\n") + 1
-	if total < 2 { total = 2 }
-	pad := min(float32(20), max((height-railTickHeight)/2, 0))
-	inner := max(height-2*pad-railTickHeight, 0)
+	if len(headings) == 0 || height < railTickHeight {
+		return nil
+	}
+	maxY := height - railTickHeight
+	step := max(theme.DefaultMotion().RailStep, railMinStep)
+	if len(headings) > 1 {
+		fitted := maxY / float32(len(headings)-1)
+		if fitted < step {
+			step = fitted
+		}
+	}
+	total := float32(len(headings)-1)*step + railTickHeight
+	start := max((height-total)/2, 0)
+	minLevel := headings[0].Level
+	for _, heading := range headings[1:] {
+		if heading.Level < minLevel {
+			minLevel = heading.Level
+		}
+	}
 	out := make([]railTick, 0, len(headings))
 	for i, heading := range headings {
-		line := strings.Count(source[:min(max(heading.SourceStart, 0), len(source))], "\n")
-		y := pad + float32(line)/float32(total-1)*inner
-		out = append(out, railTick{min(max(y, 0), max(height-2, 0)), railWidth(heading.Level), i == active})
+		y := min(max(start+float32(i)*step, 0), maxY)
+		out = append(out, railTick{y: y, width: railWidth(heading.Level - minLevel), active: i == active})
 	}
 	return out
 }
@@ -83,7 +99,7 @@ func (h *windowHost) rail(win *shell.WindowState) {
 	headings := md.Doc.Outline()
 	if !railVisible(false, len(headings)) { return }
 	source := md.Doc.Source()
-	active := activeHeading(headings, source, md.Doc.SourceSelection().Caret.Offset)
+	active := h.activeOutlineHeading(md, headings)
 	strip := ui.Box().Label(i18n.T(h.ctrl.Language(), i18n.SidebarOutline)).Style(
 		style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0),
 		style.Width(h.metrics.OutlineRailHover), style.Cursor(style.CursorPointer))

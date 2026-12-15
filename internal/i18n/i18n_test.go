@@ -55,6 +55,18 @@ func TestLocaleParityAndResolution(t *testing.T) {
 	}
 }
 
+func TestTicket365DictionaryKeys(t *testing.T) {
+	keys := []Key{PaletteNavHint, FindToggleReplace, PaneClose}
+	for _, key := range keys {
+		if !Has(key) {
+			t.Fatalf("ticket 365 key %s is missing from a dictionary", key)
+		}
+		if en, zh := T(LangEN, key), T(LangZH, key); en == "" || zh == "" || en == zh {
+			t.Fatalf("ticket 365 key %s has incomplete translations: en=%q zh=%q", key, en, zh)
+		}
+	}
+}
+
 func TestASTHardcodedUIWordsCleanAndNegative(t *testing.T) {
 	clean := t.TempDir()
 	cleanFile := `package uiapp

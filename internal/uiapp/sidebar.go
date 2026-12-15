@@ -22,7 +22,7 @@ func (h *windowHost) sidebar(win *shell.WindowState) {
 		ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
 			style.Padding(0, 8, 10, 8)).Children(func() {
 			if win.Sidebar.Panel == shell.SidebarOutline {
-				ui.Dynamic(func() { _ = h.metaRev.Get(); h.outline(win) })
+				ui.Dynamic(func() { _ = h.metaRev.Get(); _ = h.scrollSpyRev.Get(); h.outline(win) })
 			} else {
 				ui.Dynamic(func() { _ = h.gitRev.Get(); h.fileTree(win) })
 			}
@@ -201,7 +201,7 @@ func (h *windowHost) outline(win *shell.WindowState) {
 		h.outlineEmpty()
 		return
 	}
-	active := activeHeading(headings, md.Doc.Source(), md.Doc.SourceSelection().Caret.Offset)
+	active := h.activeOutlineHeading(md, headings)
 	ui.ScrollView().Style(style.Width(style.Fill), style.Grow(1)).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(1)).Children(func() {
 			for i, heading := range headings {
@@ -215,29 +215,41 @@ func (h *windowHost) outlineEmpty() {
 	ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.Align(style.Center), style.Justify(style.Center),
 		style.Gap(6), style.Padding(24, 18, 24, 18)).Children(func() {
 		ui.Text(i18n.T(lang, i18n.SidebarNoHeadings)).Style(style.FontSize(12.5),
+			style.TextAlign(style.Center),
 			style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
 		ui.Text(i18n.T(lang, i18n.SidebarNoHeadingsHint)).Style(style.FontSize(11.5),
+			style.TextAlign(style.Center),
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }), style.Wrap(true))
 	})
 }
 func (h *windowHost) outlineRow(win *shell.WindowState, md *shell.ManagedDoc, heading richtext.HeadingItem, active bool) {
-	row := ui.Row().Style(style.Width(style.Fill), style.Height(27), style.Shrink(0), style.Radius(h.metrics.RadiusInner),
-		style.Align(style.Center), style.Gap(6), style.Padding(0, 8, 0, float32(8+(min(heading.Level, 3)-1)*12))).KeepFocus()
-	if active { row.Style(style.Background(func() style.Color { return h.pal.Get().StateSelected }))
-	} else { row.Style(style.Dynamic(func() style.Attr {
-		return style.Of(
-			style.Hover(style.Background(h.pal.Get().StateHover)),
-			style.Pressed(style.Background(h.pal.Get().StatePressed)),
-		)
-	})) }
-	row.OnPointer(func(ev ui.PointerEvent) {
-		if ev.Kind != ui.PointerPress || md == nil || md.Doc == nil {
+	row := ui.ButtonBase().Label(headingTitle(heading)).KeepFocus().OnClick(func() {
+		if md == nil || md.Doc == nil {
 			return
 		}
 		h.jumpActiveDocument(md.CanonicalKey(), heading.SourceStart, heading.Paragraph, 0)
-	}).Children(func() {
-		if active { ui.Box().Style(style.Width(2), style.Height(14), style.Radius(2), style.Shrink(0),
-			style.Background(func() style.Color { return h.pal.Get().Accent })) }
+	}).Style(style.Width(style.Fill), style.Height(27), style.Shrink(0), style.Radius(h.metrics.RadiusInner),
+		style.Cursor(style.CursorPointer), style.Direction(style.Horizontal),
+		style.Align(style.Center), style.Gap(6),
+		style.Padding(0, 8, 0, float32(8+(min(heading.Level, 3)-1)*12)))
+	if active {
+		row.Style(style.Background(func() style.Color { return h.pal.Get().StateSelected }))
+	} else {
+		row.Style(style.Dynamic(func() style.Attr {
+			return style.Of(
+				style.Hover(style.Background(h.pal.Get().StateHover)),
+				style.Pressed(style.Background(h.pal.Get().StatePressed)),
+			)
+		}))
+	}
+	row.Children(func() {
+		ui.Box().Style(style.Width(2), style.Height(14), style.Radius(2), style.Shrink(0),
+			style.Background(func() style.Color {
+				if active {
+					return h.pal.Get().Accent
+				}
+				return style.Transparent
+			}))
 		ui.Text(headingTitle(heading)).Style(style.FontSize(func() float32 {
 			if heading.Level >= 3 {
 				return 12
@@ -260,6 +272,16 @@ func (h *windowHost) outlineFor(md *shell.ManagedDoc) []richtext.HeadingItem {
 		return nil
 	}
 	return md.Doc.Outline()
+}
+func (h *windowHost) activeOutlineHeading(md *shell.ManagedDoc, headings []richtext.HeadingItem) int {
+	if md == nil || md.Doc == nil || len(headings) == 0 {
+		return -1
+	}
+	if h.scrolled.Peek() && h.scrollSpyTarget == h.activePaneID() &&
+		h.scrollSpyHeading >= 0 && h.scrollSpyHeading < len(headings) {
+		return h.scrollSpyHeading
+	}
+	return activeHeading(headings, md.Doc.Source(), h.scrollSpyOffsetFor(md))
 }
 func (h *windowHost) sidebarResize() {
 	var grab float32
