@@ -1201,6 +1201,12 @@ func (c *Controller) Notice() i18n.Key {
 	return c.notice
 }
 
+func (c *Controller) NoticeState() (i18n.Key, int) {
+	c.mu.Lock(); defer c.mu.Unlock()
+	if time.Now().After(c.noticeUntil) { return "", c.noticeGen }
+	return c.notice, c.noticeGen
+}
+
 func (c *Controller) schedule() {
 	c.mu.Lock(); defer c.mu.Unlock()
 	if c.closed || !c.config.HotExit { return }

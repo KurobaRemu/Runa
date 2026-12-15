@@ -57,6 +57,8 @@ type App struct {
 	theme             theme.Theme
 	rt                *richtext.Theme
 	pal               *ui.Signal[theme.Palette]
+	darkSig           *ui.Signal[bool]
+	vibrancy          *ui.Signal[bool]
 	typewriter, focus *ui.Signal[bool]
 	cliOpen           *ui.Signal[bool]
 	cliTitle          *ui.Signal[string]
@@ -64,7 +66,9 @@ type App struct {
 	tr                *theme.Transition
 	trStart           time.Time
 	trDone            chan struct{}
-	flipped, capture  bool
+	flipped           bool
+	flippedDark       bool
+	capture           bool
 	captureDir        string
 	exitAfter         bool
 	headless          bool
@@ -124,6 +128,9 @@ type windowHost struct {
 	railHover          *ui.Signal[int]
 	railY              *ui.Signal[float32]
 	railH              float32
+	railPtrY           *ui.Signal[float32]
+	railHovered        *ui.Signal[bool]
+	lastNoticeSeq      int
 	treeRenameRel      *ui.Signal[string]
 	treeRename         *ui.Signal[string]
 	dropInsertIdx      *ui.Signal[int]
@@ -148,7 +155,7 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 	dark := cfg.Appearance == settings.AppearanceDark
 	if opts.ForceLight {
 		dark = false
-	} else if cfg.Appearance == settings.AppearanceSystem {
+	} else if cfg.Appearance == settings.AppearanceSystem && !opts.Headless {
 		dark = mygo.Theme.IsDark()
 	}
 	initial := pair.Light
@@ -156,7 +163,8 @@ func NewApp(ctrl *Controller, opts AppOptions) *App {
 		initial = pair.Dark
 	}
 	a := &App{ctrl: ctrl, hosts: map[string]*windowHost{}, pendingPos: map[string]mygo.Point{}, metrics: theme.DefaultMetrics(), pair: pair, theme: initial,
-		pal: ui.NewSignal(initial.Palette), typewriter: ui.NewSignal(cfg.TypewriterMode), focus: ui.NewSignal(cfg.FocusMode),
+		pal: ui.NewSignal(initial.Palette), darkSig: ui.NewSignal(initial.Dark), vibrancy: ui.NewSignal(cfg.VibrancySidebar),
+		typewriter: ui.NewSignal(cfg.TypewriterMode), focus: ui.NewSignal(cfg.FocusMode),
 		cliOpen: ui.NewSignal(false), cliTitle: ui.NewSignal(""), cliBody: ui.NewSignal(""),
 		capture: opts.CaptureProxy, captureDir: opts.CaptureDir, exitAfter: opts.ExitAfter, headless: opts.Headless}
 	a.confirmUnsavedFn = opts.ConfirmUnsaved
@@ -290,6 +298,7 @@ func (a *App) newHost(id string) *windowHost {
 		scrollSpyRev: ui.NewSignal(0), editors: map[string]ui.Element{},
 		sourceEditors: map[string]bool{},
 		statsOpen:     ui.NewSignal(false), railHover: ui.NewSignal(-1), railY: ui.NewSignal(float32(0)),
+		railPtrY: ui.NewSignal(float32(0)), railHovered: ui.NewSignal(false),
 		treeRenameRel: ui.NewSignal(""), treeRename: ui.NewSignal(""),
 		dropInsertIdx: ui.NewSignal(-1), draggingTab: ui.NewSignal(""),
 		lastActiveTabID: lastActive, lastActivePaneID: lastPane, lastActiveMode: lastMode,
@@ -498,11 +507,15 @@ func (a *App) openHost(id string) *windowHost {
 	if host.win != nil || a.headless || a.ctrl.App().Window(id) == nil {
 		return host
 	}
+	vibrancy := mygo.VibrancySidebar
+	if !a.vibrancy.Peek() {
+		vibrancy = mygo.VibrancyNone
+	}
 	win := mygo.NewWindow(mygo.WindowOptions{Title: appName, Width: 1200, Height: 800,
 		MinWidth: 720, MinHeight: 480, TitleBarStyle: mygo.TitleBarHidden,
 		TrafficLightPosition: &mygo.Point{X: 16, Y: 14},
 		TitleBarHeight:       int(a.metrics.TitleBarHeight), Transparent: true,
-		Vibrancy: mygo.VibrancySidebar, VibrancyTint: cssColor(a.theme.Palette.SidebarTint), Content: ui.View(host.view)})
+		Vibrancy: vibrancy, VibrancyTint: cssColor(a.theme.Palette.SidebarTint), Content: ui.View(host.view)})
 	if pos, ok := a.takePendingWindowPos(id); ok {
 		win.SetPosition(pos.X, pos.Y)
 	}
@@ -942,6 +955,7 @@ func (h *windowHost) view() {
 		return
 	}
 	ui.Effect(func() { _ = h.metaRev.Get(); h.syncNative(win) })
+	ui.Watch(func() int { return h.metaRev.Get() }, func(int, int) { h.pushNotice() })
 	ui.ZStack().Style(style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip)).
 		OnFileDrop(func(files []string) { h.ctrl.HandleFileDrop(files) }).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Height(style.Fill)).Children(func() {
@@ -953,6 +967,7 @@ func (h *windowHost) view() {
 			})
 		})
 		h.paletteOverlay()
+		ui.ToastViewportBase(h.toastViewport, h.toastView)
 	})
 }
 
@@ -963,8 +978,11 @@ func (a *App) canvasColor() func() style.Color {
 func (a *App) sidebarColor() func() style.Color {
 	return func() style.Color {
 		p := a.pal.Get()
-		if a.capture {
+		if a.capture && a.vibrancy.Get() {
 			return p.SidebarOverlayTint.Over(p.SidebarTint.Over(p.Canvas))
+		}
+		if !a.vibrancy.Get() {
+			return p.SidebarTint.Over(p.Canvas)
 		}
 		return p.SidebarOverlayTint
 	}
@@ -1466,33 +1484,58 @@ func (h *windowHost) collapsedChrome() {
 }
 
 func (h *windowHost) topActions(win *shell.WindowState) {
-	ui.Dynamic(func() {
-		_ = h.metaRev.Get()
-		live := h.liveWin()
-		if live == nil {
-			live = win
-		}
-		tab := live.ActiveTab()
-		source, multi := false, false
-		if tab != nil && tab.Root != nil {
-			ids := tab.Root.PaneIDs()
-			multi = len(ids) > 1
-			for _, id := range ids {
-				if leaf := tab.Leaf(id); leaf != nil && leaf.Mode == shell.PaneSource {
-					source = true
+	ui.Row().Style(style.Position(style.Absolute), style.Right(11), style.Top(0), style.Bottom(0),
+		style.Align(style.Center), style.Gap(2)).Children(func() {
+		ui.Dynamic(func() {
+			_ = h.metaRev.Get()
+			live := h.liveWin()
+			if live == nil {
+				live = win
+			}
+			tab := live.ActiveTab()
+			source, multi := false, false
+			if tab != nil && tab.Root != nil {
+				ids := tab.Root.PaneIDs()
+				multi = len(ids) > 1
+				for _, id := range ids {
+					if leaf := tab.Leaf(id); leaf != nil && leaf.Mode == shell.PaneSource {
+						source = true
+					}
 				}
 			}
-		}
-		ui.Row().Style(style.Position(style.Absolute), style.Right(11), style.Top(0), style.Bottom(0),
-			style.Align(style.Center), style.Gap(2)).Children(func() {
 			h.iconButtonSelected(iconSource, i18n.ToolbarSourceMode, 15, 15, source, h.ctrl.ToggleSourceMode)
 			h.iconButtonSelected(iconSplit, i18n.ToolbarSplitView, 15, 15, multi, h.ctrl.SplitDual)
-			icon := iconMoon
-			if h.theme.Dark {
-				icon = iconSun
-			}
-			h.iconButton(icon, i18n.SettingsAppearance, 15, 15, h.toggleTheme)
 		})
+		h.themeToggleButton()
+	})
+}
+
+func (h *windowHost) themeToggleButton() {
+	b := ui.ButtonBase().Label(func() string {
+		_ = h.metaRev.Get()
+		return i18n.T(h.ctrl.Language(), i18n.SettingsAppearance)
+	}).Tooltip(func() string { _ = h.metaRev.Get(); return i18n.T(h.ctrl.Language(), i18n.SettingsAppearance) }).OnClick(h.toggleTheme).KeepFocus().Group().Style(style.Width(26), style.Height(24),
+		style.Radius(h.metrics.RadiusInner), style.Direction(style.Horizontal), style.Align(style.Center),
+		style.Justify(style.Center), style.Shrink(0), h.animateAttr(h.hoverAnim()),
+		style.Dynamic(func() style.Attr {
+			pal := h.pal.Get()
+			return style.Of(
+				style.Background(style.Transparent),
+				style.Hover(style.Background(pal.StateHover)),
+				style.Pressed(style.Background(pal.StatePressed), style.Scale(h.pressScale(26))),
+			)
+		}))
+	b.Children(func() {
+		ui.Icon(func() *ui.SVG {
+			if h.darkSig.Get() {
+				return iconSun
+			}
+			return iconMoon
+		}).ContentTransition(ui.ContentTransition{}).Style(style.Width(15), style.Height(15), h.animateAttr(h.hoverAnim()),
+			style.TextColor(func() style.Color { return h.pal.Get().TopBarIconRest }),
+			style.Dynamic(func() style.Attr {
+				return style.GroupHover(style.TextColor(h.pal.Get().TopBarIconHover))
+			}))
 	})
 }
 
@@ -1569,36 +1612,9 @@ func (h *windowHost) workspaceZ(win *shell.WindowState) {
 				})
 			})
 		})
-		ui.Dynamic(func() {
-			_ = h.metaRev.Get()
-			_ = h.activeTabID.Get()
-			live := h.liveWin()
-			if live == nil {
-				live = win
-			}
-			md := h.activeDoc(live)
-			source := ""
-			if md != nil && md.Doc != nil {
-				source = md.Doc.Source()
-			}
-			h.wordBadge(source)
-		})
-		ui.Dynamic(func() {
-			if h.statsOpen.Get() {
-				live := h.liveWin()
-				if live == nil {
-					live = win
-				}
-				h.statsScrim()
-				h.statsCard(live)
-			}
-		})
-		ui.Dynamic(func() { _ = h.metaRev.Get(); h.toast() })
-		ui.Dynamic(func() {
-			if h.findBar.open.Get() {
-				h.findOverlay()
-			}
-		})
+		badge := h.wordBadge()
+		ui.PopoverBase(badge, h.statsOpen, h.statsPanel, ui.Placement{Side: ui.SideTop, Align: style.End, Offset: 8})
+		h.findOverlay()
 		ui.Dynamic(func() {
 			if h.cliOpen.Get() {
 				h.cliOverlay()
@@ -1658,7 +1674,7 @@ func (a *App) startTransition(target theme.Theme) {
 		}
 	}
 	a.tr = theme.NewTransition(a.theme, target, reduce)
-	a.trStart, a.flipped = time.Time{}, false
+	a.trStart, a.flipped, a.flippedDark = time.Time{}, false, a.theme.Dark
 	if a.trDone != nil {
 		select {
 		case <-a.trDone:
@@ -1703,12 +1719,13 @@ func (a *App) finishTransition() {
 	a.tr, a.trDone = nil, nil
 	a.applyTheme(tr.To)
 	a.setNativeTheme(tr.To)
+	a.refreshSourceSessions()
+	a.repaintSpellingViews()
 	for _, host := range a.hostsList() {
 		if host.loop != nil && !a.capture {
 			host.loop.Stop()
 		}
 	}
-	a.bumpLayout()
 	if done != nil {
 		close(done)
 	}
@@ -1722,11 +1739,17 @@ func (a *App) onFrame(f ui.Frame) bool {
 	if a.trStart.IsZero() {
 		a.trStart = f.Now
 	}
-	progress := min(float32(f.Now.Sub(a.trStart))/float32(theme.TransitionDuration), 1)
-	a.applyTheme(a.tr.Frame(f.Now.Sub(a.trStart)))
-	if !a.flipped && progress >= 0.5 {
+	duration := theme.DefaultMotion().ThemeCrossfade
+	if duration <= 0 {
+		duration = theme.TransitionDuration
+	}
+	progress := min(float32(f.Now.Sub(a.trStart))/float32(duration), 1)
+	cur := a.tr.Frame(f.Now.Sub(a.trStart))
+	a.applyTheme(cur)
+	if cur.Dark != a.flippedDark {
 		a.flipped = true
-		a.setNativeTheme(a.tr.To)
+		a.flippedDark = cur.Dark
+		a.setNativeTheme(cur)
 	}
 	if progress >= 1 {
 		a.finishTransition()
@@ -1741,6 +1764,9 @@ func (a *App) applyTheme(t theme.Theme) {
 	prefsCtx := a.prefsCtx
 	a.mu.Unlock()
 	a.pal.Set(t.Palette)
+	if a.darkSig != nil && a.darkSig.Peek() != t.Dark {
+		a.darkSig.Set(t.Dark)
+	}
 	*a.rt = *t.ToRichtextTheme(a.ctrl.Typography())
 	a.refreshSourceSessions()
 	for _, host := range a.hostsList() {

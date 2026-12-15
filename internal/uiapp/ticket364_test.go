@@ -80,6 +80,7 @@ func TestTicket364DarkPaletteScrimDarkensBackdrop(t *testing.T) {
 	before := ticket364Pixel(tester.Image(), 900, 640, sample)
 	host.openPalette(paletteQuickOpen)
 	tester.Frame()
+	tester.Advance(300 * time.Millisecond)
 	if !host.paletteOpen.Peek() {
 		t.Fatal("quick-open palette did not open")
 	}

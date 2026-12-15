@@ -573,7 +573,7 @@ func TestPrefsTextFieldsCommitOnBlurTabAndClose(t *testing.T) {
 	t.Cleanup(func() { app.Close() })
 	prefs := app.ensurePrefs()
 	cfg := app.ctrl.Config()
-	cfg.Appearance = settings.AppearanceLight
+	cfg.Appearance, cfg.FontPreset = settings.AppearanceLight, settings.FontCustom
 	if err := app.ctrl.UpdateSettings(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -585,6 +585,7 @@ func TestPrefsTextFieldsCommitOnBlurTabAndClose(t *testing.T) {
 		if err := tester.Click(i18n.T(i18n.LangEN, key)); err != nil {
 			t.Fatal(err)
 		}
+		tester.Advance(260 * time.Millisecond)
 		tester.Frame()
 	}
 	replaceField := func(key i18n.Key, text string) {
@@ -647,7 +648,7 @@ func TestPrefsFontFieldsSwitchWithoutLosingFocus(t *testing.T) {
 	t.Cleanup(func() { app.Close() })
 	prefs := app.ensurePrefs()
 	cfg := app.ctrl.Config()
-	cfg.Appearance = settings.AppearanceLight
+	cfg.Appearance, cfg.FontPreset = settings.AppearanceLight, settings.FontCustom
 	if err := app.ctrl.UpdateSettings(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -656,6 +657,7 @@ func TestPrefsFontFieldsSwitchWithoutLosingFocus(t *testing.T) {
 	if err := tester.Click(i18n.T(i18n.LangEN, i18n.SettingsTypography)); err != nil {
 		t.Fatal(err)
 	}
+	tester.Advance(260 * time.Millisecond)
 	tester.Frame()
 
 	clickField := func(key i18n.Key) {

@@ -189,6 +189,8 @@ func TestTicket365FindBarLayoutErrorAndReplaceToggle(t *testing.T) {
 	}
 	host.findBar.query.Set("no-such-ticket365-match")
 	ticket365WaitFindDone(t, host, tester)
+	tester.Advance(250 * time.Millisecond)
+	tester.Frame()
 	if host.findBar.count != 0 || !host.findCountError() || !host.findNavDisabled() {
 		t.Fatalf("zero-match state count=%d error=%v disabled=%v",
 			host.findBar.count, host.findCountError(), host.findNavDisabled())

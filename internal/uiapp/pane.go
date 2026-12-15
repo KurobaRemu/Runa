@@ -309,9 +309,17 @@ func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, lea
 	})
 }
 
-func (h *windowHost) wordBadge(source string) {
-	text := wordBadgeText(h.ctrl.Language(), source)
-	ui.ButtonBase().Label(text).Tooltip(i18n.T(h.ctrl.Language(), i18n.StatsTitle)).KeepFocus().OnClick(func() {
+func (h *windowHost) wordBadge() ui.Element {
+	label := func() string {
+		_ = h.metaRev.Get()
+		_ = h.activeTabID.Get()
+		source := ""
+		if md := h.activeDoc(h.liveWin()); md != nil && md.Doc != nil {
+			source = md.Doc.Source()
+		}
+		return wordBadgeText(h.ctrl.Language(), source)
+	}
+	badge := ui.ButtonBase().Label(label).Tooltip(func() string { _ = h.metaRev.Get(); return i18n.T(h.ctrl.Language(), i18n.StatsTitle) }).KeepFocus().OnClick(func() {
 		next := !h.statsOpen.Peek()
 		h.statsOpen.Set(next)
 		if !next {
@@ -330,9 +338,13 @@ func (h *windowHost) wordBadge(source string) {
 				style.Pressed(style.Background(pal.StatePressed), style.Scale(h.pressScale(110))),
 			)
 		})).Children(func() {
-		ui.Text(text).Style(style.FontSize(11.5), style.FontFeatures("tnum"),
-			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }), style.NoWrap(true))
+		ui.Text(label).Style(style.FontSize(11.5), style.FontFeatures("tnum"),
+			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }), style.NoWrap(true)).
+			ContentTransition(ui.ContentTransition{
+				Numeric: true, Animation: ui.Animation{Duration: theme.DefaultMotion().DigitRoll},
+			})
 	})
+	return badge
 }
 
 func wordBadgeText(lang i18n.Lang, source string) string {
@@ -363,30 +375,6 @@ func wordStats(source string) (int, int) {
 		minutes = 1
 	}
 	return words, minutes
-}
-
-func (h *windowHost) toast() {
-	key := h.ctrl.Notice()
-	if key == "" {
-		return
-	}
-	top := func() float32 {
-		bar := h.ctx.TitleBar().Get()
-		return max(bar.Height, h.metrics.TitleBarHeight) + 8
-	}
-	ui.Row().Style(style.Position(style.Absolute), style.Top(top), style.Left(0), style.Right(0),
-		style.Justify(style.Center)).PassThrough(true).Children(func() {
-		ui.Row().Style(style.Padding(1), style.Radius(h.metrics.RadiusModal),
-			style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
-			style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationToast) })).Children(func() {
-			ui.Row().Style(style.Padding(6, 12, 6, 12), style.Radius(h.metrics.RadiusModal-1), style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
-				style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }), style.Align(style.Center),
-				style.Gap(6)).Children(func() {
-				ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(func() style.Color { return h.pal.Get().Accent }), style.Shrink(0))
-				ui.Text(i18n.T(h.ctrl.Language(), key)).Style(style.FontSize(12), style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }), style.NoWrap(true))
-			})
-		})
-	})
 }
 
 func headingTitle(h richtext.HeadingItem) string { return strings.TrimSpace(h.Text) }

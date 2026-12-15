@@ -807,6 +807,7 @@ func (h *windowHost) richSpellingMenu(m *ui.Menu, key string, md *shell.ManagedD
 	if len(actions) == 0 {
 		return
 	}
+	h.styleMenu(m)
 	m.Separator()
 	for _, action := range actions {
 		if action.separator {
@@ -881,6 +882,7 @@ func (h *windowHost) sourceSpellingMenu(m *ui.Menu, key string, session *richtex
 	if len(actions) == 0 {
 		return
 	}
+	h.styleMenu(m)
 	for _, action := range actions {
 		if action.separator {
 			m.Separator()

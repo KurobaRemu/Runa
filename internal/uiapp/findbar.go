@@ -2,6 +2,7 @@ package uiapp
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/shell"
@@ -33,7 +34,10 @@ type findBarState struct {
 	done         bool
 	err          i18n.Key
 	snapshot     findSnapshot
+	shake        *ui.Animated
 }
+
+const findShakeDuration = 260 * time.Millisecond
 type findSnapshot struct {
 	Open    bool
 	Replace bool
@@ -157,6 +161,9 @@ func (h *windowHost) openFind(replace bool) {
 	h.findBar.replaceShown.Set(replace)
 	if !h.findOpen.Peek() {
 		h.findOpen.Set(true)
+		if h.findBar.shake != nil {
+			h.findBar.shake.Jump(0)
+		}
 	} else if h.findBar.queryInput.Valid() { h.findBar.queryInput.Focus() }
 	h.applyFind()
 	h.refreshFindStatus()
@@ -282,6 +289,28 @@ func (h *windowHost) stepFind(delta int) {
 		}
 	}
 	h.refreshFindStatus()
+	if h.findBar.count == 0 && (h.findBar.done || h.findBar.source) &&
+		!h.reduceMotion.Peek() && !h.capture {
+		h.playFindShake()
+	}
+}
+
+func (h *windowHost) ensureFindShake() *ui.Animated {
+	if h.findBar.shake == nil {
+		h.findBar.shake = ui.NewAnimated(0, ui.Animation{Duration: findShakeDuration})
+	}
+	return h.findBar.shake
+}
+
+func (h *windowHost) playFindShake() {
+	amp := theme.DefaultMotion().FindShakeAmp
+	h.ensureFindShake().Play([]ui.Keyframe{
+		{At: 0, Value: amp},
+		{At: findShakeDuration / 4, Value: -0.8 * amp},
+		{At: findShakeDuration / 2, Value: 0.5 * amp},
+		{At: findShakeDuration * 3 / 4, Value: -0.2 * amp},
+		{At: findShakeDuration, Value: 0},
+	})
 }
 func (h *windowHost) replaceFind(all bool) {
 	if h.findBar.query.Peek() == "" { return }
@@ -323,6 +352,8 @@ func (h *windowHost) toggleFindOption(which int) {
 }
 
 func (h *windowHost) findOverlay() {
+	m := theme.DefaultMotion()
+	shake := h.ensureFindShake()
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if h.findOpen.Peek() { h.closeFind(true) }
 	})
@@ -337,31 +368,44 @@ func (h *windowHost) findOverlay() {
 		h.applyFind()
 		h.refreshFindStatus()
 	})
-	ui.Row().Style(style.Position(style.Absolute), style.Right(16), style.Top(10),
-		style.Width(func() float32 {
-			if h.findBar.replaceShown.Get() { return 484 }
-			return 438
-		}), style.Padding(1), style.Radius(h.metrics.RadiusModal),
-		style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
-		style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationPopover) })).Children(func() {
-		ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Padding(8),
-			style.Radius(h.metrics.RadiusModal-1),
-			style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
-			style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder })).
-			Children(func() {
-				h.findQueryRow()
-				ui.Show(h.findBar.replaceShown, h.findReplaceRow)
-				ui.Dynamic(func() {
-					_ = h.findBar.rev.Get()
-					if h.findBar.err != "" {
-						ui.Text(i18n.T(h.ctrl.Language(), h.findBar.err)).Style(style.FontSize(10.5),
-							style.TextColor(func() style.Color { return h.pal.Get().SpellError }))
-					}
+	ui.Show(h.findBar.open, func() {
+		ui.Row().Style(style.Position(style.Absolute), style.Right(16), style.Top(10),
+			style.Width(func() float32 {
+				if h.findBar.replaceShown.Get() { return 484 }
+				return 438
+			}), style.Padding(1), style.Radius(h.metrics.RadiusModal),
+			style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
+			style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationPopover) }),
+			style.Enter(style.Opacity(0), style.Y(-10)),
+			style.Exit(style.Opacity(0), style.Y(-10)),
+			style.X(func() float32 { return shake.Get() }),
+			h.animateAttr(&ui.Transition{Animation: ui.Animation{Duration: m.FindSlide}, Opacity: true, Pose: true})).Children(func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Padding(8),
+				style.Radius(h.metrics.RadiusModal-1),
+				style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
+				style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder })).
+				Children(func() {
+					h.findQueryRow()
+					ui.Show(h.findBar.replaceShown, func() {
+						ui.Box().Style(style.Overflow(style.Clip),
+							style.Enter(style.Collapse(true)), style.Exit(style.Collapse(true)),
+							h.animateAttr(&ui.Transition{Animation: ui.Animation{Duration: m.FindSlide}})).Children(func() {
+							h.findReplaceRow()
+						})
+					})
+					ui.Dynamic(func() {
+						_ = h.findBar.rev.Get()
+						if h.findBar.err != "" {
+							ui.Text(i18n.T(h.ctrl.Language(), h.findBar.err)).Style(style.FontSize(10.5),
+								style.TextColor(func() style.Color { return h.pal.Get().SpellError }))
+						}
+					})
 				})
-			})
+		})
 	})
 }
 func (h *windowHost) findQueryRow() {
+	m := theme.DefaultMotion()
 	lang := h.ctrl.Language()
 	ui.Row().Style(style.Width(style.Fill), style.Align(style.Center), style.Gap(4)).Children(func() {
 		ui.Icon(iconSearch).Style(style.Width(13), style.Height(13), style.Shrink(0),
@@ -386,23 +430,28 @@ func (h *windowHost) findQueryRow() {
 		h.findBar.queryInput = input.Element
 		ui.Dynamic(func() {
 			_ = h.findBar.rev.Get()
-			_ = h.findBar.replaceShown.Get()
-			disabled, countError := h.findNavDisabled(), h.findCountError()
-			ui.Row().Style(style.Shrink(0), style.Align(style.Center), style.Gap(4)).Children(func() {
-				h.findOptionButton(i18n.FindCaseSensitive, i18n.FindCaseShort, h.findBar.caseSens.Get(), 0)
-				h.findOptionButton(i18n.FindWholeWord, i18n.FindWholeShort, h.findBar.wholeWord.Get(), 1)
-				if !h.findBar.source {
-					h.findOptionButton(i18n.FindRegex, i18n.FindRegexShort, h.findBar.regex.Get(), 2)
+			h.findOptionButton(i18n.FindCaseSensitive, i18n.FindCaseShort, h.findBar.caseSens.Get(), 0)
+			h.findOptionButton(i18n.FindWholeWord, i18n.FindWholeShort, h.findBar.wholeWord.Get(), 1)
+			if !h.findBar.source {
+				h.findOptionButton(i18n.FindRegex, i18n.FindRegexShort, h.findBar.regex.Get(), 2)
+			}
+		})
+		ui.Text(func() string { return h.findCountText() }).Style(style.FontSize(11),
+			style.FontFeatures("tnum"), style.MinWidth(42),
+			style.TextColor(func() style.Color {
+				_ = h.findBar.rev.Get()
+				if h.findCountError() {
+					return h.pal.Get().SpellError
 				}
-				ui.Text(func() string { return h.findCountText() }).Style(style.FontSize(11),
-					style.FontFeatures("tnum"), style.MinWidth(42),
-					style.TextColor(func() style.Color {
-						pal := h.pal.Get()
-						if countError {
-							return pal.SpellError
-						}
-						return pal.TextMuted
-					}))
+				return h.pal.Get().TextMuted
+			})).ContentTransition(ui.ContentTransition{
+			Numeric: true, Animation: ui.Animation{Duration: m.DigitRoll},
+		})
+		ui.Dynamic(func() {
+			_ = h.findBar.rev.Get()
+			_ = h.findBar.replaceShown.Get()
+			disabled := h.findNavDisabled()
+			ui.Row().Style(style.Shrink(0), style.Align(style.Center), style.Gap(4)).Children(func() {
 				h.findIconButtonState(iconChevronUp, i18n.FindPrevious, 0, disabled, func() { h.stepFind(-1) })
 				h.findIconButtonState(iconChevronDown, i18n.FindNext, 0, disabled, func() { h.stepFind(1) })
 				rotation := float32(0)

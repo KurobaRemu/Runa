@@ -237,26 +237,19 @@ func TestThemeTransitionMidpoint(t *testing.T) {
 	if from.ID != IDRunaPaper {
 		t.Fatalf("frame 0 id = %s", from.ID)
 	}
-	before := transition.At(0.499)
-	if before.Dark {
-		t.Fatal("dark flipped before the midpoint")
-	}
 	half := transition.At(0.5)
-	if !half.Dark {
-		t.Fatal("dark did not flip at exactly 0.5")
-	}
 	if half.ID != IDRunaInk {
 		t.Fatalf("half ID = %s, want %s", half.ID, IDRunaInk)
 	}
-	wantMidCanvas := LerpColor(RunaPaperInk.Light.Palette.Canvas, RunaPaperInk.Dark.Palette.Canvas, 0.5)
+	wantMidCanvas := LerpColorOklab(RunaPaperInk.Light.Palette.Canvas, RunaPaperInk.Dark.Palette.Canvas, 0.5)
 	if half.Palette.Canvas != wantMidCanvas {
 		t.Fatalf("midpoint canvas = %+v, want %+v", half.Palette.Canvas, wantMidCanvas)
 	}
-	wantMidAccent := LerpColor(RunaPaperInk.Light.Palette.Accent, RunaPaperInk.Dark.Palette.Accent, 0.5)
+	wantMidAccent := LerpColorOklab(RunaPaperInk.Light.Palette.Accent, RunaPaperInk.Dark.Palette.Accent, 0.5)
 	if half.Palette.Accent != wantMidAccent {
 		t.Fatalf("midpoint accent = %+v, want %+v", half.Palette.Accent, wantMidAccent)
 	}
-	wantMidSelection := LerpColor(RunaPaperInk.Light.Palette.Selection, RunaPaperInk.Dark.Palette.Selection, 0.5)
+	wantMidSelection := LerpColorOklab(RunaPaperInk.Light.Palette.Selection, RunaPaperInk.Dark.Palette.Selection, 0.5)
 	if half.Palette.Selection != wantMidSelection {
 		t.Fatalf("midpoint selection = %+v, want %+v", half.Palette.Selection, wantMidSelection)
 	}
@@ -268,7 +261,7 @@ func TestThemeTransitionMidpoint(t *testing.T) {
 		fromCol := fromVal.Field(idx).Interface().(style.Color)
 		toCol := toVal.Field(idx).Interface().(style.Color)
 		gotCol := halfVal.Field(idx).Interface().(style.Color)
-		wantCol := LerpColor(fromCol, toCol, 0.5)
+		wantCol := LerpColorOklab(fromCol, toCol, 0.5)
 		if gotCol != wantCol {
 			t.Fatalf("Transition.At(0.5) field %s = %+v, want %+v", typ.Field(idx).Name, gotCol, wantCol)
 		}
@@ -280,8 +273,8 @@ func TestThemeTransitionMidpoint(t *testing.T) {
 	if after.ID != IDRunaInk {
 		t.Fatalf("frame end id = %s", after.ID)
 	}
-	if halfFrame := transition.Frame(TransitionDuration / 2); !halfFrame.Dark {
-		t.Fatal("180ms frame is not the midpoint")
+	if halfFrame := transition.Frame(TransitionDuration / 2); halfFrame.Palette != half.Palette {
+		t.Fatal("mid-duration frame did not match At(0.5)")
 	}
 	if clamped := transition.At(2); clamped.Palette.Canvas != RunaPaperInk.Dark.Palette.Canvas {
 		t.Fatal("progress above 1 did not clamp")
@@ -289,8 +282,24 @@ func TestThemeTransitionMidpoint(t *testing.T) {
 	if clamped := transition.At(-1); clamped.Dark || clamped.Palette.Canvas != RunaPaperInk.Light.Palette.Canvas {
 		t.Fatal("progress below 0 did not clamp")
 	}
-	if transition.DarkAt(0.499999) || !transition.DarkAt(0.5) {
-		t.Fatal("DarkAt boundary is wrong")
+	flipped := false
+	for step := 1; step <= 1000; step++ {
+		progress := float32(step) / 1000
+		sample := transition.At(progress)
+		wantDark := progress >= 1 || RelativeLuminance(sample.Palette.Canvas) < 0.184
+		if step == 1000 {
+			wantDark = true
+		}
+		if sample.Dark != wantDark || transition.DarkAt(progress) != wantDark {
+			t.Fatalf("polarity at progress %.3f = %v (DarkAt %v), want %v (lum %.3f)",
+				progress, sample.Dark, transition.DarkAt(progress), wantDark, RelativeLuminance(sample.Palette.Canvas))
+		}
+		if sample.Dark && !flipped {
+			flipped = true
+		}
+	}
+	if !flipped {
+		t.Fatal("light->dark transition never crossed the 0.184 luminance threshold")
 	}
 }
 
@@ -329,33 +338,136 @@ func TestReduceMotionSnapsToTarget(t *testing.T) {
 
 func TestThemeTransitionPolarityFollowsTargets(t *testing.T) {
 	darkToLight := NewTransition(RunaPaperInk.Dark, RunaPaperInk.Light, false)
-	before := darkToLight.At(0.499999)
-	if !before.Dark || before.ID != IDRunaInk || before.Name != "Runa Ink" {
-		t.Fatalf("dark->light before midpoint = %+v", before)
+	flip := float32(-1)
+	for step := 1; step <= 1000; step++ {
+		progress := float32(step) / 1000
+		sample := darkToLight.At(progress)
+		if progress < 0.5 && (sample.ID != IDRunaInk || sample.Name != "Runa Ink") {
+			t.Fatalf("dark->light before midpoint identity = %+v", sample)
+		}
+		if progress >= 0.5 && (sample.ID != IDRunaPaper || sample.Name != "Runa Paper") {
+			t.Fatalf("dark->light after midpoint identity = %+v", sample)
+		}
+		wantDark := RelativeLuminance(sample.Palette.Canvas) < 0.184
+		if step == 1000 {
+			wantDark = false
+		}
+		if sample.Dark != wantDark {
+			t.Fatalf("dark->light polarity at %.3f = %v, want %v (lum %.3f)",
+				progress, sample.Dark, wantDark, RelativeLuminance(sample.Palette.Canvas))
+		}
+		if !sample.Dark && flip < 0 {
+			flip = progress
+		}
 	}
-	half := darkToLight.At(0.5)
-	if half.Dark || half.ID != IDRunaPaper || half.Name != "Runa Paper" {
-		t.Fatalf("dark->light at midpoint = %+v", half)
+	if flip <= 0 || flip >= 1 {
+		t.Fatalf("dark->light flip point = %.3f, want an intermediate luminance crossing", flip)
 	}
-	if !darkToLight.DarkAt(0.499999) || darkToLight.DarkAt(0.5) {
-		t.Fatal("dark->light DarkAt did not follow target polarity")
+	before, at := darkToLight.At(0), darkToLight.At(flip)
+	if !before.Dark || at.Dark {
+		t.Fatal("dark->light transition did not flip across the luminance boundary")
+	}
+	if !darkToLight.DarkAt(0) || darkToLight.DarkAt(1) {
+		t.Fatal("dark->light DarkAt endpoints changed")
 	}
 
 	lightToLight := NewTransition(RunaPaperInk.Light, GitHub.Light, false)
-	if lightToLight.At(0.5).Dark || lightToLight.DarkAt(0.5) {
-		t.Fatal("light->light transition inverted polarity")
+	for step := 0; step <= 100; step++ {
+		progress := float32(step) / 100
+		if lightToLight.At(progress).Dark || lightToLight.DarkAt(progress) {
+			t.Fatalf("light->light transition inverted polarity at %.2f", progress)
+		}
 	}
 	if got := lightToLight.At(0.5); got.ID != IDGitHubLight || got.Name != "GitHub Light" {
 		t.Fatalf("light->light midpoint identity = %+v", got)
 	}
 
 	darkToDark := NewTransition(RunaPaperInk.Dark, GitHub.Dark, false)
-	if !darkToDark.At(0.5).Dark || !darkToDark.DarkAt(0.5) {
-		t.Fatal("dark->dark transition lost polarity")
+	for step := 0; step <= 100; step++ {
+		progress := float32(step) / 100
+		if !darkToDark.At(progress).Dark || !darkToDark.DarkAt(progress) {
+			t.Fatalf("dark->dark transition lost polarity at %.2f", progress)
+		}
 	}
 	if got := darkToDark.At(0.5); got.ID != IDGitHubDark || got.Name != "GitHub Dark" {
 		t.Fatalf("dark->dark midpoint identity = %+v", got)
 	}
+}
+
+func TestLerpColorOklabAndLuminance(t *testing.T) {
+	blue, yellow := style.Hex("#0000FF"), style.Hex("#FFFF00")
+	if got := LerpColorOklab(blue, yellow, 0); got != blue {
+		t.Fatalf("Oklab t=0 = %+v, want %+v", got, blue)
+	}
+	if got := LerpColorOklab(blue, yellow, 1); got != yellow {
+		t.Fatalf("Oklab t=1 = %+v, want %+v", got, yellow)
+	}
+	if got := LerpColorOklab(style.RGBA(10, 20, 30, 1), style.RGBA(200, 210, 220, 0.5), 0.5); got.A != 192 {
+		t.Fatalf("Oklab alpha midpoint = %d, want 192", got.A)
+	}
+	srgbMid := LerpColor(blue, yellow, 0.5)
+	oklabMid := LerpColorOklab(blue, yellow, 0.5)
+	if oklabMid == srgbMid {
+		t.Fatal("Oklab midpoint unexpectedly matched sRGB")
+	}
+	if chroma(oklabMid) <= chroma(srgbMid) {
+		t.Fatalf("Oklab blue->yellow midpoint chroma = %d, want > sRGB %d", chroma(oklabMid), chroma(srgbMid))
+	}
+	if RelativeLuminance(oklabMid) <= RelativeLuminance(srgbMid) {
+		t.Fatalf("Oklab blue->yellow midpoint luminance = %.3f, want > sRGB %.3f",
+			RelativeLuminance(oklabMid), RelativeLuminance(srgbMid))
+	}
+
+	paper, ink := style.Hex("#F7EEDC"), style.Hex("#241A12")
+	warmSrgb := LerpColor(paper, ink, 0.5)
+	warmOklab := LerpColorOklab(paper, ink, 0.5)
+	if warmOklab == warmSrgb {
+		t.Fatal("Oklab warm paper->ink midpoint unexpectedly matched sRGB")
+	}
+	if chroma(warmOklab) <= chroma(warmSrgb) {
+		t.Fatalf("Oklab warm midpoint chroma = %d, want > sRGB %d", chroma(warmOklab), chroma(warmSrgb))
+	}
+	runasSrgb := LerpColor(RunaPaperInk.Light.Palette.Canvas, RunaPaperInk.Dark.Palette.Canvas, 0.5)
+	runasOklab := LerpColorOklab(RunaPaperInk.Light.Palette.Canvas, RunaPaperInk.Dark.Palette.Canvas, 0.5)
+	if runasSrgb == runasOklab {
+		t.Fatal("Runa paper->ink Oklab midpoint matched sRGB")
+	}
+	if got := RelativeLuminance(style.Hex("#000000")); got != 0 {
+		t.Fatalf("black luminance = %v, want 0", got)
+	}
+	if got := RelativeLuminance(style.Hex("#FFFFFF")); math.Abs(float64(got-1)) > 1e-6 {
+		t.Fatalf("white luminance = %v, want 1", got)
+	}
+}
+
+func chroma(c style.Color) int {
+	high := max(c.R, max(c.G, c.B))
+	low := min(c.R, min(c.G, c.B))
+	return int(high - low)
+}
+
+func TestThemePolarityFlipsExactlyAtLuminanceThreshold(t *testing.T) {
+	from, to := RunaPaperInk.Light, RunaPaperInk.Dark
+	from.ID, to.ID = "threshold-light", "threshold-dark"
+	transition := NewTransition(from, to, false)
+	last := transition.At(0)
+	for step := 1; step <= 2000; step++ {
+		progress := float32(step) / 2000
+		cur := transition.At(progress)
+		if cur.Dark != last.Dark {
+			beforeLum := RelativeLuminance(last.Palette.Canvas)
+			afterLum := RelativeLuminance(cur.Palette.Canvas)
+			if last.Dark || !cur.Dark {
+				t.Fatalf("flip at %.4f went %v -> %v, want light -> dark", progress, last.Dark, cur.Dark)
+			}
+			if beforeLum < 0.184 || afterLum >= 0.184 {
+				t.Fatalf("flip at %.4f crossed threshold incorrectly: %.4f -> %.4f", progress, beforeLum, afterLum)
+			}
+			return
+		}
+		last = cur
+	}
+	t.Fatal("light->dark transition never flipped polarity")
 }
 
 func srgbChannelLinear(channel uint8) float64 {

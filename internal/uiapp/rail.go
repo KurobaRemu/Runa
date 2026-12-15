@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
+	"math"
 	"strings"
 )
 
@@ -60,6 +61,22 @@ func railTickWidth(width float32, index, hover int) float32 {
 	}
 	return width
 }
+
+func railWaveWidth(baseW, tickCenterY, pointerY, radius, maxW float32, hovering bool) float32 {
+	if !hovering || radius <= 0 {
+		return baseW
+	}
+	distance := tickCenterY - pointerY
+	if distance < 0 {
+		distance = -distance
+	}
+	if distance >= radius {
+		return baseW
+	}
+	weight := 0.5 * (1 + float32(math.Cos(math.Pi*float64(distance/radius))))
+	return max(baseW, baseW+(maxW-baseW)*weight)
+}
+
 func nearestRailTick(ticks []railTick, y float32) int {
 	best, distance := -1, float32(1e9)
 	for i, tick := range ticks {
@@ -100,19 +117,35 @@ func (h *windowHost) rail(win *shell.WindowState) {
 	if !railVisible(false, len(headings)) { return }
 	source := md.Doc.Source()
 	active := h.activeOutlineHeading(md, headings)
+	m := theme.DefaultMotion()
+	wavePtrY := func() float32 { return h.railPtrY.Get() }
+	waveMix := func() float32 { if h.railHovered.Get() { return 1 }; return 0 }
+	jumpPtrY := func(float32) {}
+	if !h.capture && !h.reduceMotion.Peek() {
+		animPtrY := ui.AnimateTo(wavePtrY, ui.Animation{Duration: m.RailResponse})
+		animMix := ui.AnimateTo(waveMix, ui.Animation{Duration: m.RailResponse})
+		wavePtrY, waveMix, jumpPtrY = func() float32 { return animPtrY.Get() }, func() float32 { return animMix.Get() }, func(y float32) { animPtrY.Jump(y) }
+	}
 	strip := ui.Box().Label(i18n.T(h.ctrl.Language(), i18n.SidebarOutline)).Style(
 		style.Position(style.Absolute), style.Left(0), style.Top(0), style.Bottom(0),
 		style.Width(h.metrics.OutlineRailHover), style.Cursor(style.CursorPointer))
 	strip.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		h.railH = r.H
 		hover := h.railHover.Get()
+		pointerY, mix := wavePtrY(), waveMix()
 		for i, tick := range railTicks(headings, source, r.H, active) {
 			color := h.pal.Get().TextMuted.Alpha(0.45)
 			if i == hover { color = h.pal.Get().Accent } else if tick.active { color = h.pal.Get().Accent.Alpha(0.85) }
-			p.Fill(ui.Rect{X: h.metrics.OutlineRailInset, Y: r.Y + tick.y,
-				W: railTickWidth(tick.width, i, hover), H: railTickHeight}, color, 1)
+			peak := railWaveWidth(tick.width, tick.y+railTickHeight/2, pointerY,
+				m.RailWaveRadius, m.RailMaxWidth, true)
+			width := tick.width + (peak-tick.width)*mix
+			p.Fill(ui.Rect{X: r.X + h.metrics.OutlineRailInset, Y: r.Y + tick.y,
+				W: width, H: railTickHeight}, color, 1)
 		}
 	}).OnPointerMove(func(_, y float32) {
+		if !h.railHovered.Peek() { jumpPtrY(y) }
+		h.railPtrY.Set(y)
+		h.railHovered.Set(true)
 		ticks := railTicks(headings, source, h.railH, active)
 		index := nearestRailTick(ticks, y)
 		if index < 0 { return }
@@ -126,25 +159,37 @@ func (h *windowHost) rail(win *shell.WindowState) {
 			h.railHover.Set(-1)
 		}
 	}).OnHover(func(in bool) {
-		if !in { h.railHover.Set(-1) }
+		if !in {
+			h.railHovered.Set(false)
+			h.railHover.Set(-1)
+		}
 	})
-	ui.Dynamic(func() { h.railCard(win, headings) })
+	h.railCard(win, headings)
 }
 
 func (h *windowHost) railCard(win *shell.WindowState, headings []richtext.HeadingItem) {
-	index := h.railHover.Get()
-	if index < 0 || index >= len(headings) { return }
-	crumb := railBreadcrumb(headings, index)
-	if crumb == "" { return }
-	ui.Row().Style(style.Position(style.Absolute), style.Left(h.metrics.OutlineRailHover+6),
-		style.Top(h.railY.Get()), style.MinHeight(30), style.Padding(7, 10, 7, 10),
-		style.Width(style.Fit), style.MaxWidth(260), style.Overflow(style.Clip),
-		style.Radius(h.metrics.RadiusInner), style.Align(style.Center),
-		style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
-		style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
-		style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationPopover) })).PassThrough(true).Children(func() {
-		ui.Text(crumb).Style(style.FontSize(11.5), style.NoWrap(true),
-			style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
+	m := theme.DefaultMotion()
+	top := func() float32 { return h.railY.Get() }
+	if !h.capture && !h.reduceMotion.Peek() {
+		cardY := ui.AnimateTo(func() float32 { return h.railY.Get() }, ui.Animation{Duration: m.RailResponse})
+		top = func() float32 { return cardY.Get() }
+	}
+	ui.Show(func() bool {
+		index := h.railHover.Get()
+		return index >= 0 && index < len(headings) && railBreadcrumb(headings, index) != ""
+	}, func() {
+		ui.Row().Style(style.Position(style.Absolute), style.Left(h.metrics.OutlineRailHover+6),
+			style.Top(top), style.MinHeight(30), style.Padding(7, 10, 7, 10),
+			style.Width(style.Fit), style.MaxWidth(260), style.Overflow(style.Clip),
+			style.Radius(h.metrics.RadiusInner), style.Align(style.Center),
+			style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
+			style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
+			style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationPopover) })).PassThrough(true).Children(func() {
+			ui.Text(func() string {
+				return railBreadcrumb(headings, h.railHover.Get())
+			}).Style(style.FontSize(11.5), style.NoWrap(true),
+				style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
+		})
 	})
 }
 

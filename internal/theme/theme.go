@@ -3,6 +3,7 @@
 package theme
 
 import (
+	"math"
 	"time"
 
 	"github.com/egoist/mygo/style"
@@ -749,63 +750,77 @@ func NewTransition(from, to Theme, reduceMotion bool) *Transition {
 	return &Transition{From: from, To: to, ReduceMotion: reduceMotion}
 }
 
-// At samples the transition at progress 0..1. The target theme's identity and
-// polarity take effect at exactly t>=0.5.
+// At samples the transition at progress 0..1. Palette colors crossfade in
+// Oklab (or sRGB when disabled); opposing polarity switches once the canvas
+// luminance crosses 0.184.
 func (t *Transition) At(progress float32) Theme {
 	progress = clamp01(progress)
 	if t.ReduceMotion {
 		return t.To
 	}
-	palette := Palette{
-		Canvas:              LerpColor(t.From.Palette.Canvas, t.To.Palette.Canvas, progress),
-		SidebarTint:         LerpColor(t.From.Palette.SidebarTint, t.To.Palette.SidebarTint, progress),
-		SidebarOverlayTint:  LerpColor(t.From.Palette.SidebarOverlayTint, t.To.Palette.SidebarOverlayTint, progress),
-		Surface:             LerpColor(t.From.Palette.Surface, t.To.Palette.Surface, progress),
-		Border:              LerpColor(t.From.Palette.Border, t.To.Palette.Border, progress),
-		BorderSubtle:        LerpColor(t.From.Palette.BorderSubtle, t.To.Palette.BorderSubtle, progress),
-		CheckboxBorder:      LerpColor(t.From.Palette.CheckboxBorder, t.To.Palette.CheckboxBorder, progress),
-		Text:                LerpColor(t.From.Palette.Text, t.To.Palette.Text, progress),
-		TextSecondary:       LerpColor(t.From.Palette.TextSecondary, t.To.Palette.TextSecondary, progress),
-		TextMuted:           LerpColor(t.From.Palette.TextMuted, t.To.Palette.TextMuted, progress),
-		Accent:              LerpColor(t.From.Palette.Accent, t.To.Palette.Accent, progress),
-		Selection:           LerpColor(t.From.Palette.Selection, t.To.Palette.Selection, progress),
-		Mark:                LerpColor(t.From.Palette.Mark, t.To.Palette.Mark, progress),
-		MarkText:            LerpColor(t.From.Palette.MarkText, t.To.Palette.MarkText, progress),
-		StateHover:          LerpColor(t.From.Palette.StateHover, t.To.Palette.StateHover, progress),
-		StatePressed:        LerpColor(t.From.Palette.StatePressed, t.To.Palette.StatePressed, progress),
-		StateSelected:       LerpColor(t.From.Palette.StateSelected, t.To.Palette.StateSelected, progress),
-		TopBarIconRest:      LerpColor(t.From.Palette.TopBarIconRest, t.To.Palette.TopBarIconRest, progress),
-		TopBarIconHover:     LerpColor(t.From.Palette.TopBarIconHover, t.To.Palette.TopBarIconHover, progress),
-		SegTrack:            LerpColor(t.From.Palette.SegTrack, t.To.Palette.SegTrack, progress),
-		SegThumb:            LerpColor(t.From.Palette.SegThumb, t.To.Palette.SegThumb, progress),
-		ActiveTabBg:         LerpColor(t.From.Palette.ActiveTabBg, t.To.Palette.ActiveTabBg, progress),
-		ActiveTabBorder:     LerpColor(t.From.Palette.ActiveTabBorder, t.To.Palette.ActiveTabBorder, progress),
-		ElevatedBg:          LerpColor(t.From.Palette.ElevatedBg, t.To.Palette.ElevatedBg, progress),
-		ElevatedBorder:      LerpColor(t.From.Palette.ElevatedBorder, t.To.Palette.ElevatedBorder, progress),
-		ElevatedHighlight:   LerpColor(t.From.Palette.ElevatedHighlight, t.To.Palette.ElevatedHighlight, progress),
-		WordBadgeBg:         LerpColor(t.From.Palette.WordBadgeBg, t.To.Palette.WordBadgeBg, progress),
-		GitModified:         LerpColor(t.From.Palette.GitModified, t.To.Palette.GitModified, progress),
-		GitAdded:            LerpColor(t.From.Palette.GitAdded, t.To.Palette.GitAdded, progress),
-		SpellError:          LerpColor(t.From.Palette.SpellError, t.To.Palette.SpellError, progress),
-		BackdropScrim:       LerpColor(t.From.Palette.BackdropScrim, t.To.Palette.BackdropScrim, progress),
-		ShadowAmbient:       LerpColor(t.From.Palette.ShadowAmbient, t.To.Palette.ShadowAmbient, progress),
-		ShadowKey:           LerpColor(t.From.Palette.ShadowKey, t.To.Palette.ShadowKey, progress),
-		WellBg:              LerpColor(t.From.Palette.WellBg, t.To.Palette.WellBg, progress),
-		WellBorder:          LerpColor(t.From.Palette.WellBorder, t.To.Palette.WellBorder, progress),
-		AccentTintBg:        LerpColor(t.From.Palette.AccentTintBg, t.To.Palette.AccentTintBg, progress),
-		AccentTintHover:     LerpColor(t.From.Palette.AccentTintHover, t.To.Palette.AccentTintHover, progress),
-		AccentTintBorder:    LerpColor(t.From.Palette.AccentTintBorder, t.To.Palette.AccentTintBorder, progress),
-		DangerTintBg:        LerpColor(t.From.Palette.DangerTintBg, t.To.Palette.DangerTintBg, progress),
-		DangerTintHover:     LerpColor(t.From.Palette.DangerTintHover, t.To.Palette.DangerTintHover, progress),
-		DangerTintBorder:    LerpColor(t.From.Palette.DangerTintBorder, t.To.Palette.DangerTintBorder, progress),
-		SwitchKnob:          LerpColor(t.From.Palette.SwitchKnob, t.To.Palette.SwitchKnob, progress),
-		InactivePaneOverlay: LerpColor(t.From.Palette.InactivePaneOverlay, t.To.Palette.InactivePaneOverlay, progress),
-		ActivePaneAccent:    LerpColor(t.From.Palette.ActivePaneAccent, t.To.Palette.ActivePaneAccent, progress),
+	lerp := LerpColor
+	if DefaultMotion().ThemeUseOklab {
+		lerp = LerpColorOklab
 	}
-	dark := t.From.Dark
+	palette := Palette{
+		Canvas:              lerp(t.From.Palette.Canvas, t.To.Palette.Canvas, progress),
+		SidebarTint:         lerp(t.From.Palette.SidebarTint, t.To.Palette.SidebarTint, progress),
+		SidebarOverlayTint:  lerp(t.From.Palette.SidebarOverlayTint, t.To.Palette.SidebarOverlayTint, progress),
+		Surface:             lerp(t.From.Palette.Surface, t.To.Palette.Surface, progress),
+		Border:              lerp(t.From.Palette.Border, t.To.Palette.Border, progress),
+		BorderSubtle:        lerp(t.From.Palette.BorderSubtle, t.To.Palette.BorderSubtle, progress),
+		CheckboxBorder:      lerp(t.From.Palette.CheckboxBorder, t.To.Palette.CheckboxBorder, progress),
+		Text:                lerp(t.From.Palette.Text, t.To.Palette.Text, progress),
+		TextSecondary:       lerp(t.From.Palette.TextSecondary, t.To.Palette.TextSecondary, progress),
+		TextMuted:           lerp(t.From.Palette.TextMuted, t.To.Palette.TextMuted, progress),
+		Accent:              lerp(t.From.Palette.Accent, t.To.Palette.Accent, progress),
+		Selection:           lerp(t.From.Palette.Selection, t.To.Palette.Selection, progress),
+		Mark:                lerp(t.From.Palette.Mark, t.To.Palette.Mark, progress),
+		MarkText:            lerp(t.From.Palette.MarkText, t.To.Palette.MarkText, progress),
+		StateHover:          lerp(t.From.Palette.StateHover, t.To.Palette.StateHover, progress),
+		StatePressed:        lerp(t.From.Palette.StatePressed, t.To.Palette.StatePressed, progress),
+		StateSelected:       lerp(t.From.Palette.StateSelected, t.To.Palette.StateSelected, progress),
+		TopBarIconRest:      lerp(t.From.Palette.TopBarIconRest, t.To.Palette.TopBarIconRest, progress),
+		TopBarIconHover:     lerp(t.From.Palette.TopBarIconHover, t.To.Palette.TopBarIconHover, progress),
+		SegTrack:            lerp(t.From.Palette.SegTrack, t.To.Palette.SegTrack, progress),
+		SegThumb:            lerp(t.From.Palette.SegThumb, t.To.Palette.SegThumb, progress),
+		ActiveTabBg:         lerp(t.From.Palette.ActiveTabBg, t.To.Palette.ActiveTabBg, progress),
+		ActiveTabBorder:     lerp(t.From.Palette.ActiveTabBorder, t.To.Palette.ActiveTabBorder, progress),
+		ElevatedBg:          lerp(t.From.Palette.ElevatedBg, t.To.Palette.ElevatedBg, progress),
+		ElevatedBorder:      lerp(t.From.Palette.ElevatedBorder, t.To.Palette.ElevatedBorder, progress),
+		ElevatedHighlight:   lerp(t.From.Palette.ElevatedHighlight, t.To.Palette.ElevatedHighlight, progress),
+		WordBadgeBg:         lerp(t.From.Palette.WordBadgeBg, t.To.Palette.WordBadgeBg, progress),
+		GitModified:         lerp(t.From.Palette.GitModified, t.To.Palette.GitModified, progress),
+		GitAdded:            lerp(t.From.Palette.GitAdded, t.To.Palette.GitAdded, progress),
+		SpellError:          lerp(t.From.Palette.SpellError, t.To.Palette.SpellError, progress),
+		BackdropScrim:       lerp(t.From.Palette.BackdropScrim, t.To.Palette.BackdropScrim, progress),
+		ShadowAmbient:       lerp(t.From.Palette.ShadowAmbient, t.To.Palette.ShadowAmbient, progress),
+		ShadowKey:           lerp(t.From.Palette.ShadowKey, t.To.Palette.ShadowKey, progress),
+		WellBg:              lerp(t.From.Palette.WellBg, t.To.Palette.WellBg, progress),
+		WellBorder:          lerp(t.From.Palette.WellBorder, t.To.Palette.WellBorder, progress),
+		AccentTintBg:        lerp(t.From.Palette.AccentTintBg, t.To.Palette.AccentTintBg, progress),
+		AccentTintHover:     lerp(t.From.Palette.AccentTintHover, t.To.Palette.AccentTintHover, progress),
+		AccentTintBorder:    lerp(t.From.Palette.AccentTintBorder, t.To.Palette.AccentTintBorder, progress),
+		DangerTintBg:        lerp(t.From.Palette.DangerTintBg, t.To.Palette.DangerTintBg, progress),
+		DangerTintHover:     lerp(t.From.Palette.DangerTintHover, t.To.Palette.DangerTintHover, progress),
+		DangerTintBorder:    lerp(t.From.Palette.DangerTintBorder, t.To.Palette.DangerTintBorder, progress),
+		SwitchKnob:          lerp(t.From.Palette.SwitchKnob, t.To.Palette.SwitchKnob, progress),
+		InactivePaneOverlay: lerp(t.From.Palette.InactivePaneOverlay, t.To.Palette.InactivePaneOverlay, progress),
+		ActivePaneAccent:    lerp(t.From.Palette.ActivePaneAccent, t.To.Palette.ActivePaneAccent, progress),
+	}
+	dark := t.To.Dark
+	switch {
+	case progress <= 0:
+		dark = t.From.Dark
+	case progress >= 1:
+		dark = t.To.Dark
+	case t.From.Dark == t.To.Dark:
+		dark = t.To.Dark
+	default:
+		dark = RelativeLuminance(palette.Canvas) < 0.184
+	}
 	id, name := t.From.ID, t.From.Name
 	if progress >= 0.5 {
-		dark = t.To.Dark
 		id, name = t.To.ID, t.To.Name
 	}
 	return Theme{ID: id, Name: name, Dark: dark, Palette: palette}
@@ -816,17 +831,20 @@ func (t *Transition) Frame(elapsed time.Duration) Theme {
 	if t.ReduceMotion {
 		return t.At(1)
 	}
-	return t.At(float32(elapsed) / float32(TransitionDuration))
+	duration := DefaultMotion().ThemeCrossfade
+	if duration <= 0 {
+		duration = TransitionDuration
+	}
+	return t.At(float32(elapsed) / float32(duration))
 }
 
-// DarkAt reports the appearance polarity at progress. The flip is exactly at
-// the 50% midpoint required by the spec, and transitions between themes with
-// the same polarity never invert it.
+// DarkAt reports the appearance polarity at progress. Opposite-polarity
+// transitions flip when the interpolated canvas crosses 0.184 luminance.
 func (t *Transition) DarkAt(progress float32) bool {
-	if t.ReduceMotion || clamp01(progress) >= 0.5 {
+	if t.ReduceMotion {
 		return t.To.Dark
 	}
-	return t.From.Dark
+	return t.At(progress).Dark
 }
 
 // LerpColor interpolates straight sRGB and alpha, byte for byte.
@@ -838,6 +856,91 @@ func LerpColor(a, b style.Color, t float32) style.Color {
 		lerpByte(a.B, b.B, t),
 		float32(lerpByte(a.A, b.A, t))/255,
 	)
+}
+
+// LerpColorOklab interpolates two colors in Björn Ottosson's Oklab space and
+// returns a clamped sRGB color with linearly interpolated alpha.
+func LerpColorOklab(a, b style.Color, t float32) style.Color {
+	t = clamp01(t)
+	if t <= 0 {
+		return a
+	}
+	if t >= 1 {
+		return b
+	}
+	from, to := colorToOklab(a), colorToOklab(b)
+	mix := oklab{
+		l: from.l + (to.l-from.l)*float64(t),
+		a: from.a + (to.a-from.a)*float64(t),
+		b: from.b + (to.b-from.b)*float64(t),
+	}
+	r, g, blue := oklabToSRGB(mix)
+	return style.RGBA(
+		uint8(math.Round(clamp01f64(r)*255)),
+		uint8(math.Round(clamp01f64(g)*255)),
+		uint8(math.Round(clamp01f64(blue)*255)),
+		float32(lerpByte(a.A, b.A, t))/255,
+	)
+}
+
+// RelativeLuminance returns the WCAG relative luminance of an sRGB color.
+func RelativeLuminance(c style.Color) float32 {
+	r := srgbToLinear(float64(c.R) / 255)
+	g := srgbToLinear(float64(c.G) / 255)
+	b := srgbToLinear(float64(c.B) / 255)
+	return float32(0.2126*r + 0.7152*g + 0.0722*b)
+}
+
+type oklab struct{ l, a, b float64 }
+
+func colorToOklab(c style.Color) oklab {
+	r := srgbToLinear(float64(c.R) / 255)
+	g := srgbToLinear(float64(c.G) / 255)
+	b := srgbToLinear(float64(c.B) / 255)
+	l := 0.4122214708*r + 0.5363325363*g + 0.0514459929*b
+	m := 0.2119034982*r + 0.6806995451*g + 0.1073969566*b
+	s := 0.0883024619*r + 0.2817188376*g + 0.6299787005*b
+	l, m, s = math.Cbrt(l), math.Cbrt(m), math.Cbrt(s)
+	return oklab{
+		l: 0.2104542553*l + 0.7936177850*m - 0.0040720468*s,
+		a: 1.9779984951*l - 2.4285922050*m + 0.4505937099*s,
+		b: 0.0259040371*l + 0.7827717662*m - 0.8086757660*s,
+	}
+}
+
+func oklabToSRGB(c oklab) (r, g, b float64) {
+	l := c.l + 0.3963377774*c.a + 0.2158037573*c.b
+	m := c.l - 0.1055613458*c.a - 0.0638541728*c.b
+	s := c.l - 0.0894841775*c.a - 1.2914855480*c.b
+	l, m, s = l*l*l, m*m*m, s*s*s
+	r = 4.0767416621*l - 3.3077115913*m + 0.2309699292*s
+	g = -1.2684380046*l + 2.6097574011*m - 0.3413193965*s
+	b = -0.0041960863*l - 0.7034186147*m + 1.7076147010*s
+	return linearToSRGB(clamp01f64(r)), linearToSRGB(clamp01f64(g)), linearToSRGB(clamp01f64(b))
+}
+
+func srgbToLinear(v float64) float64 {
+	if v <= 0.04045 {
+		return v / 12.92
+	}
+	return math.Pow((v+0.055)/1.055, 2.4)
+}
+
+func linearToSRGB(v float64) float64 {
+	if v <= 0.0031308 {
+		return 12.92 * v
+	}
+	return 1.055*math.Pow(v, 1.0/2.4) - 0.055
+}
+
+func clamp01f64(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 // MixColor interpolates two concrete colors.

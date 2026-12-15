@@ -73,6 +73,68 @@ func (h *windowHost) closeStats() {
 	h.focusActiveEditor()
 }
 
+func (h *windowHost) toastViewport(v ui.Element) {
+	top := func() float32 {
+		bar := h.ctx.TitleBar().Get()
+		return max(bar.Height, h.metrics.TitleBarHeight) + 8
+	}
+	v.Style(style.Position(style.Absolute), style.Top(top), style.Left(0), style.Right(0),
+		style.Align(style.Center), style.Gap(6))
+	v.PassThrough(true)
+}
+
+func (h *windowHost) toastView(t ui.ToastParts) {
+	m := theme.DefaultMotion()
+	t.Root.Style(style.Padding(1), style.Radius(h.metrics.RadiusModal),
+		style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
+		style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationToast) }),
+		style.Enter(style.Opacity(0), style.Y(-10)),
+		style.Exit(style.Opacity(0), style.Y(-8)),
+		h.animateAttr(&ui.Transition{
+			Animation: ui.Animation{Duration: m.PopoverOpen}, ExitDuration: m.PopoverClose, Opacity: true, Pose: true,
+		}))
+	t.Root.Children(func() {
+		dot := func() style.Color {
+			if t.Type == "error" {
+				return h.pal.Get().SpellError
+			}
+			return h.pal.Get().Accent
+		}
+		ui.Row().Style(style.Padding(6, 12, 6, 12), style.Radius(h.metrics.RadiusModal-1),
+			style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
+			style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
+			style.Align(style.Center), style.Gap(6)).Children(func() {
+			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot), style.Shrink(0))
+			ui.Text(t.Title).Style(style.FontSize(12), style.NoWrap(true),
+				style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
+			if t.Description != "" {
+				ui.Text(t.Description).Style(style.FontSize(11.5), style.NoWrap(true),
+					style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
+			}
+		})
+	})
+}
+
+func (h *windowHost) pushNotice() {
+	key, seq := h.ctrl.NoticeState()
+	if key == "" || seq == h.lastNoticeSeq {
+		return
+	}
+	h.lastNoticeSeq = seq
+	if h.ctx == nil {
+		return
+	}
+	toastType := ""
+	switch key {
+	case i18n.StatusImageSaveFailed, i18n.StatusRenameFailed, i18n.StatusExportFailed:
+		toastType = "error"
+	}
+	h.ctx.AddToast(ui.Toast{
+		ID: fmt.Sprintf("notice-%d", seq), Title: i18n.T(h.ctrl.Language(), key),
+		Type: toastType, Timeout: theme.DefaultMotion().ToastDuration,
+	})
+}
+
 // closeTopOverlay closes the topmost transient surface. The rich editor
 // consumes a bare Escape before shortcuts see it, so its OnKey calls this.
 func (h *windowHost) closeTopOverlay() bool {
@@ -95,39 +157,42 @@ func (h *windowHost) closeTopOverlay() bool {
 	return true
 }
 
-func (h *windowHost) statsScrim() {
-	ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0)).
-		KeepFocus().OnPointer(func(ev ui.PointerEvent) {
-		if ev.Kind == ui.PointerPress {
-			h.closeStats()
-		}
-	})
-}
-
-func (h *windowHost) statsCard(win *shell.WindowState) {
-	md := h.activeDoc(win)
-	if md == nil || md.Doc == nil {
-		return
-	}
-	lang := h.ctrl.Language()
-	stats := measureSource(md.Doc.Source())
-	ui.Shortcut(0, ui.KeyEscape, h.closeStats)
-	card := append([]style.Attr{
-		style.Position(style.Absolute), style.Right(16), style.Bottom(44), style.Width(238),
-	}, h.glass(12)...)
-	ui.Column().Style(append(card, style.Padding(11))...).Children(func() {
-		ui.Text(i18n.T(lang, i18n.StatsTitle)).Style(style.FontSize(12.5), style.FontWeight(600),
-			style.TextColor(func() style.Color { return h.pal.Get().Text }))
-		ui.Column().Style(style.Width(style.Fill), style.Gap(3), style.PaddingTop(7)).Children(func() {
-			h.statRow(lang, i18n.StatsCJK, strconv.Itoa(stats.cjk))
-			h.statRow(lang, i18n.StatsEnglish, strconv.Itoa(stats.english))
-			h.statRow(lang, i18n.StatsCharacters, strconv.Itoa(stats.characters))
-			h.statRow(lang, i18n.StatsLines, strconv.Itoa(stats.lines))
-			h.statRow(lang, i18n.StatsLineEnding, stats.ending)
+func (h *windowHost) statsPanel(panel ui.Element) {
+	m := theme.DefaultMotion()
+	panel.Style(append([]style.Attr{
+		style.Width(238), style.Padding(11),
+		style.Enter(style.Opacity(0), style.Y(m.PopoverOffsetY), style.Scale(0.96)),
+		style.Exit(style.Opacity(0), style.Y(m.PopoverOffsetY), style.Scale(0.96)),
+		h.animateAttr(&ui.Transition{
+			Flip:         true,
+			Animation:    ui.Animation{Spring: theme.SettleSpring(m.PopoverOpen, m.PaletteBounce)},
+			ExitDuration: m.PopoverClose, Opacity: true, Pose: true,
+		}),
+	}, h.glass(12)...)...)
+	panel.Children(func() {
+		ui.Dynamic(func() {
+			_ = h.metaRev.Get()
+			_ = h.activeTabID.Get()
+			win := h.liveWin()
+			md := h.activeDoc(win)
+			if md == nil || md.Doc == nil {
+				return
+			}
+			lang := h.ctrl.Language()
+			stats := measureSource(md.Doc.Source())
+			ui.Text(i18n.T(lang, i18n.StatsTitle)).Style(style.FontSize(12.5), style.FontWeight(600),
+				style.TextColor(func() style.Color { return h.pal.Get().Text }))
+			ui.Column().Style(style.Width(style.Fill), style.Gap(3), style.PaddingTop(7)).Children(func() {
+				h.statRow(lang, i18n.StatsCJK, strconv.Itoa(stats.cjk))
+				h.statRow(lang, i18n.StatsEnglish, strconv.Itoa(stats.english))
+				h.statRow(lang, i18n.StatsCharacters, strconv.Itoa(stats.characters))
+				h.statRow(lang, i18n.StatsLines, strconv.Itoa(stats.lines))
+				h.statRow(lang, i18n.StatsLineEnding, stats.ending)
+			})
+			ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Shrink(0), style.Margin(8, 0, 8, 0),
+				style.Background(func() style.Color { return h.pal.Get().BorderSubtle }))
+			h.sourceToggle(lang, win)
 		})
-		ui.Box().Style(style.Width(style.Fill), style.Height(1), style.Shrink(0), style.Margin(8, 0, 8, 0),
-			style.Background(func() style.Color { return h.pal.Get().BorderSubtle }))
-		h.sourceToggle(lang, win)
 	})
 }
 
@@ -167,11 +232,7 @@ func (h *windowHost) sourceToggle(lang i18n.Lang, win *shell.WindowState) {
 func (h *windowHost) treeMenu(m *ui.Menu, tree *workspace.Tree, node *workspace.Node) {
 	h.statsOpen.Set(false)
 	lang := h.ctrl.Language()
-	pal := h.pal.Get()
-	m.Style(style.Padding(4), style.Radius(h.metrics.RadiusControl),
-		style.Background(pal.ElevatedBg), style.BorderWidth(1), style.BorderColor(pal.ElevatedBorder),
-		style.Shadow(pal.Shadows(theme.ElevationPopover))).
-		ItemStyle(style.Radius(h.metrics.RadiusInner))
+	h.styleMenu(m)
 	m.Item(i18n.T(lang, i18n.SidebarNewFile)).OnClick(func() { h.newTreeEntry(tree, node, false) })
 	m.Item(i18n.T(lang, i18n.SidebarNewFolder)).OnClick(func() { h.newTreeEntry(tree, node, true) })
 	if node == nil {
@@ -200,6 +261,14 @@ func (h *windowHost) treeMenu(m *ui.Menu, tree *workspace.Tree, node *workspace.
 		h.copyPath(fmt.Sprintf("[%s](<%s>)", title, node.RelPath))
 	})
 	m.Item(i18n.T(lang, i18n.SidebarReveal)).OnClick(func() { h.reveal(absolute) })
+}
+
+func (h *windowHost) styleMenu(m *ui.Menu) {
+	pal := h.pal.Get()
+	m.Style(style.Padding(4), style.Radius(h.metrics.RadiusControl),
+		style.Background(pal.ElevatedBg), style.BorderWidth(1), style.BorderColor(pal.ElevatedBorder),
+		style.Shadow(pal.Shadows(theme.ElevationPopover))).
+		ItemStyle(style.Radius(h.metrics.RadiusInner))
 }
 
 func (h *windowHost) contextDir(node *workspace.Node) string {
