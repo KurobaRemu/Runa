@@ -247,7 +247,7 @@ func clampWindowPosToWorkArea(dropPt image.Point, winW, winH int, workArea mygo.
 // tabInsertLine draws one edge of the insertion indicator. It is always in
 // the tree and only its opacity follows dropInsertIdx, so dragging across a
 // tab bar never rebuilds layout or drops the drag source.
-func (h *windowHost) tabInsertLine(slot int, left bool) {
+func (h *windowHost) tabInsertLine(slot func() int, left bool) {
 	edge := style.Right(-1)
 	if left {
 		edge = style.Left(-1)
@@ -256,9 +256,13 @@ func (h *windowHost) tabInsertLine(slot int, left bool) {
 		style.Width(2), style.Radius(1),
 		style.Background(func() style.Color { return h.pal.Get().Accent }),
 		style.Opacity(func() float32 {
-			if h.dropInsertIdx.Get() == slot {
-				return 1
+			if slot == nil {
+				return 0
 			}
-			return 0
+			at := slot()
+			if at < 0 || h.dropInsertIdx.Get() != at {
+				return 0
+			}
+			return 1
 		}))
 }

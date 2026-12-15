@@ -15,32 +15,50 @@ import (
 
 const paneHeaderHeight float32 = 26
 
-func (h *windowHost) workspace(win *shell.WindowState, tab *shell.TabState) {
-	if tab == nil || tab.Root == nil { ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill)); return }
-	h.split(win, tab, tab.Root)
+func (h *windowHost) panelAnim() style.Attr {
+	m := theme.DefaultMotion()
+	return h.animateAttr(&ui.Transition{
+		Animation: ui.Animation{Spring: theme.SettleSpring(m.Panel, m.PanelBounce)},
+	})
 }
 
-func (h *windowHost) split(win *shell.WindowState, tab *shell.TabState, node *shell.SplitNode) {
+func (h *windowHost) workspace(win *shell.WindowState, tab *shell.TabState) {
+	if tab == nil || tab.Root == nil {
+		ui.Box().Style(style.Width(style.Fill), style.Height(style.Fill))
+		return
+	}
+	h.split(win, tab, tab.Root, false)
+}
+
+func (h *windowHost) split(win *shell.WindowState, tab *shell.TabState, node *shell.SplitNode, inSplit bool) {
 	if node.IsBranch() {
 		ratio := ui.NewSignal(node.Ratio * 100)
 		h.persistSplitRatio(node, ratio)
-		first := func() { h.split(win, tab, node.First) }; second := func() { h.split(win, tab, node.Second) }
+		first := func() { h.split(win, tab, node.First, true) }
+		second := func() { h.split(win, tab, node.Second, true) }
 		if node.Axis == shell.SplitVertical {
-			ui.SplitVerticalPercent(ratio, first, second).Reset(50).Style(style.Width(style.Fill), style.Height(style.Fill))
+			ui.SplitVerticalPercent(ratio, first, second).Reset(50).Style(style.Width(style.Fill), style.Height(style.Fill),
+				style.Overflow(style.Clip), style.Enter(style.Collapse(true)), h.panelAnim())
 		} else {
-			ui.SplitPercent(ratio, first, second).Reset(50).Style(style.Width(style.Fill), style.Height(style.Fill))
+			ui.SplitPercent(ratio, first, second).Reset(50).Style(style.Width(style.Fill), style.Height(style.Fill),
+				style.Overflow(style.Clip), style.Enter(style.Collapse(true)), h.panelAnim())
 		}
 		return
 	}
-	h.leaf(win, tab, node)
+	h.leaf(win, tab, node, inSplit)
 }
 
-func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {
+func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode, inSplit bool) {
 	md := h.ctrl.Document(leaf.DocKey)
 	if md == nil {
 		return
 	}
-	ui.Column().Style(style.Width(style.Fill), style.Height(style.Fill), style.Background(h.canvasColor())).Children(func() {
+	attrs := []style.Attr{style.Width(style.Fill), style.Height(style.Fill), style.Overflow(style.Clip),
+		style.Background(h.canvasColor())}
+	if inSplit {
+		attrs = append(attrs, style.Enter(style.Collapse(true)), h.panelAnim())
+	}
+	ui.Column().Style(attrs...).Children(func() {
 		if len(tab.Root.PaneIDs()) > 1 {
 			h.paneHeader(win, tab, leaf)
 		}
@@ -111,7 +129,9 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 		}
 		imageSource := h.ctrl.ImageSource(leaf.DocKey)
 		var images richtext.ImageSource
-		if imageSource != nil { images = imageSource }
+		if imageSource != nil {
+			images = imageSource
+		}
 		var ed ui.Element
 		canvas := ui.Column().Style(style.Width(style.Fill), style.Grow(1), style.MinHeight(0),
 			style.Align(style.Center), style.Background(h.canvasColor()))
@@ -130,7 +150,7 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 						Font: ui.Font{Family: typ.FontFamily, Size: typ.FontSize, Lang: string(lang)}, Theme: h.rt,
 						Typewriter: h.typewriter.Peek(), FocusMode: h.focus.Peek(), FocusDimColor: style.LightDark(h.pair.Light.Palette.Canvas, h.pair.Dark.Palette.Canvas),
 						NoScrollbar: true,
-						Images: images, Invalidate: h.invalidateEditor,
+						Images:      images, Invalidate: h.invalidateEditor,
 						OnKey: func(key ui.Key, mods ui.Modifiers) bool {
 							if mods == 0 && key == ui.KeyEscape && h.closeTopOverlay() {
 								return true
@@ -143,7 +163,9 @@ func (h *windowHost) leaf(win *shell.WindowState, tab *shell.TabState, leaf *she
 						OnLink:       func(raw string) { _ = h.ctrl.OpenRelativeLink(raw, md.BaseDir) },
 						Spelling:     h.spellingOptions(leaf.DocKey, md),
 						OnViewport: func(v richtext.Viewport) {
-							if imageSource != nil { imageSource.SetViewport(v) }
+							if imageSource != nil {
+								imageSource.SetViewport(v)
+							}
 							if v.Rect.H > 0 {
 								h.lastViewportH = v.Rect.H
 							}
@@ -217,20 +239,30 @@ func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, lea
 		lang := h.ctrl.Language()
 		md := h.ctrl.Document(leaf.DocKey)
 		title := ""
-		if md != nil { title = md.Title() }
+		if md != nil {
+			title = md.Title()
+		}
 		mode := i18n.ToolbarPreview
-		if leaf.Mode == shell.PaneSource { mode = i18n.ToolbarSourceMode }
+		if leaf.Mode == shell.PaneSource {
+			mode = i18n.ToolbarSourceMode
+		}
 		focused := tab.FocusedPaneID == leaf.PaneID
 		bg := func() style.Color {
-			if focused { return h.pal.Get().Surface }
+			if focused {
+				return h.pal.Get().Surface
+			}
 			return h.pal.Get().Canvas
 		}
 		fg := func() style.Color {
-			if focused { return h.pal.Get().Text }
+			if focused {
+				return h.pal.Get().Text
+			}
 			return h.pal.Get().TextMuted
 		}
 		accent := func() style.Color {
-			if focused { return h.pal.Get().ActivePaneAccent }
+			if focused {
+				return h.pal.Get().ActivePaneAccent
+			}
 			return style.Transparent
 		}
 		closeTip := i18n.T(lang, i18n.PaneClose)
@@ -239,7 +271,9 @@ func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, lea
 			style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle })).KeepFocus().OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress {
 				h.focusLeaf(win, tab, leaf)
-				if ed, ok := h.editors[leaf.PaneID]; ok { ed.Focus() }
+				if ed, ok := h.editors[leaf.PaneID]; ok {
+					ed.Focus()
+				}
 			}
 		}).Children(func() {
 			ui.Box().Style(style.Width(2), style.Height(style.Fill), style.Shrink(0), style.Background(accent))
@@ -258,11 +292,12 @@ func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, lea
 					h.closePane(win, tab, leaf)
 				}).Style(style.Width(20), style.Height(20), style.Shrink(0), style.Radius(h.metrics.RadiusInner),
 					style.Align(style.Center), style.Justify(style.Center), style.Background(style.Transparent),
+					h.animateAttr(h.hoverAnim()),
 					style.Dynamic(func() style.Attr {
 						pal := h.pal.Get()
 						return style.Of(
 							style.Hover(style.Background(pal.StateHover)),
-							style.Pressed(style.Background(pal.StatePressed)),
+							style.Pressed(style.Background(pal.StatePressed), style.Scale(h.pressScale(20))),
 						)
 					}))
 				closeBtn.Children(func() {
@@ -277,17 +312,22 @@ func (h *windowHost) paneHeader(win *shell.WindowState, tab *shell.TabState, lea
 func (h *windowHost) wordBadge(source string) {
 	text := wordBadgeText(h.ctrl.Language(), source)
 	ui.ButtonBase().Label(text).Tooltip(i18n.T(h.ctrl.Language(), i18n.StatsTitle)).KeepFocus().OnClick(func() {
-		next := !h.statsOpen.Peek(); h.statsOpen.Set(next)
-		if !next { h.focusActiveEditor() }
+		next := !h.statsOpen.Peek()
+		h.statsOpen.Set(next)
+		if !next {
+			h.focusActiveEditor()
+		}
 	}).Style(style.Position(style.Absolute), style.Right(16), style.Bottom(10), style.Height(26),
 		style.Padding(0, 10, 0, 10), style.Radius(999), style.Align(style.Center),
 		style.Background(func() style.Color { return h.pal.Get().WordBadgeBg }), style.BorderWidth(1),
 		style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle }),
 		style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationControl) }),
+		h.animateAttr(h.hoverAnim()),
 		style.Dynamic(func() style.Attr {
+			pal := h.pal.Get()
 			return style.Of(
-				style.Hover(style.Background(h.pal.Get().StateHover)),
-				style.Pressed(style.Background(h.pal.Get().StatePressed)),
+				style.Hover(style.Background(pal.StateHover)),
+				style.Pressed(style.Background(pal.StatePressed), style.Scale(h.pressScale(110))),
 			)
 		})).Children(func() {
 		ui.Text(text).Style(style.FontSize(11.5), style.FontFeatures("tnum"),
@@ -297,7 +337,9 @@ func (h *windowHost) wordBadge(source string) {
 
 func wordBadgeText(lang i18n.Lang, source string) string {
 	words, minutes := wordStats(source)
-	if words == 0 { return i18n.T(lang, i18n.StatusWordCountZero) }
+	if words == 0 {
+		return i18n.T(lang, i18n.StatusWordCountZero)
+	}
 	return fmt.Sprintf(i18n.T(lang, i18n.StatusWordCount), words, minutes)
 }
 
@@ -308,17 +350,29 @@ func wordStats(source string) (int, int) {
 		case unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul):
 			words, inWord = words+1, false
 		case unicode.IsLetter(r), unicode.IsDigit(r):
-			if !inWord { words++; inWord = true }
-		default: inWord = false
+			if !inWord {
+				words++
+				inWord = true
+			}
+		default:
+			inWord = false
 		}
 	}
-	minutes := (words + 299) / 300; if minutes < 1 { minutes = 1 }; return words, minutes
+	minutes := (words + 299) / 300
+	if minutes < 1 {
+		minutes = 1
+	}
+	return words, minutes
 }
 
 func (h *windowHost) toast() {
-	key := h.ctrl.Notice(); if key == "" { return }
+	key := h.ctrl.Notice()
+	if key == "" {
+		return
+	}
 	top := func() float32 {
-		bar := h.ctx.TitleBar().Get(); return max(bar.Height, h.metrics.TitleBarHeight) + 8
+		bar := h.ctx.TitleBar().Get()
+		return max(bar.Height, h.metrics.TitleBarHeight) + 8
 	}
 	ui.Row().Style(style.Position(style.Absolute), style.Top(top), style.Left(0), style.Right(0),
 		style.Justify(style.Center)).PassThrough(true).Children(func() {
@@ -338,7 +392,9 @@ func (h *windowHost) toast() {
 func headingTitle(h richtext.HeadingItem) string { return strings.TrimSpace(h.Text) }
 
 func (h *windowHost) focusLeaf(win *shell.WindowState, tab *shell.TabState, leaf *shell.SplitNode) {
-	if win == nil || tab == nil || leaf == nil || tab.FocusedPaneID == leaf.PaneID { return }
+	if win == nil || tab == nil || leaf == nil || tab.FocusedPaneID == leaf.PaneID {
+		return
+	}
 	if h.ctrl.App().FocusPane(win.ID, tab.ID, leaf.PaneID) == nil {
 		h.lastActiveTabID, h.lastActivePaneID, h.lastActiveMode = tab.ID, leaf.PaneID, leaf.Mode
 		h.resetScrollState()
@@ -347,7 +403,9 @@ func (h *windowHost) focusLeaf(win *shell.WindowState, tab *shell.TabState, leaf
 }
 
 func (h *windowHost) configureSourceSession(key string, session *richtext.SourceModeSession) {
-	if session == nil || !session.Active() { return }
+	if session == nil || !session.Active() {
+		return
+	}
 	typ := h.ctrl.Typography()
 	session.State.Whitespace = editor.WhitespaceNone
 	session.State.Font = editor.Font{Family: typ.CodeFont, Size: max(typ.FontSize*0.88, 12)}
@@ -440,23 +498,37 @@ func (h *windowHost) refreshSourceSessions() {
 		for _, tab := range win.Tabs {
 			for _, id := range tab.Root.PaneIDs() {
 				leaf := tab.Leaf(id)
-				if leaf == nil || leaf.Mode != shell.PaneSource { continue }
-				md := h.ctrl.Document(leaf.DocKey); if md == nil { continue }
-				if session := md.SourceSession(); session != nil && session.Active() { h.configureSourceSession(leaf.DocKey, session) }
+				if leaf == nil || leaf.Mode != shell.PaneSource {
+					continue
+				}
+				md := h.ctrl.Document(leaf.DocKey)
+				if md == nil {
+					continue
+				}
+				if session := md.SourceSession(); session != nil && session.Active() {
+					h.configureSourceSession(leaf.DocKey, session)
+				}
 			}
 		}
 	}
 }
 
 func (a *App) refreshSourceSessions() {
-	for _, host := range a.hostsList() { host.refreshSourceSessions() }
+	for _, host := range a.hostsList() {
+		host.refreshSourceSessions()
+	}
 }
 
 func (h *windowHost) persistSplitRatio(node *shell.SplitNode, ratio *ui.Signal[float32]) {
-	if node == nil || ratio == nil { return }
+	if node == nil || ratio == nil {
+		return
+	}
 	ui.Effect(func() {
 		next := max(float32(0.15), min(float32(0.85), ratio.Get()/100))
-		if next == node.Ratio { return }
-		node.Ratio = next; h.ctrl.Persist()
+		if next == node.Ratio {
+			return
+		}
+		node.Ratio = next
+		h.ctrl.Persist()
 	})
 }
