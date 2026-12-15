@@ -369,38 +369,34 @@ func (h *windowHost) findOverlay() {
 		h.refreshFindStatus()
 	})
 	ui.Show(h.findBar.open, func() {
-		ui.Row().Style(style.Position(style.Absolute), style.Right(16), style.Top(10),
+		ui.Column().Style(style.Position(style.Absolute), style.Right(16), style.Top(10),
 			style.Width(func() float32 {
 				if h.findBar.replaceShown.Get() { return 484 }
 				return 438
-			}), style.Padding(1), style.Radius(h.metrics.RadiusModal),
-			style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
+			}), style.Gap(4), style.Padding(8), style.Radius(h.metrics.RadiusModal),
+			style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
+			style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
 			style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationPopover) }),
+			style.Overflow(style.Clip),
 			style.Enter(style.Opacity(0), style.Y(-10)),
 			style.Exit(style.Opacity(0), style.Y(-10)),
 			style.X(func() float32 { return shake.Get() }),
 			h.animateAttr(&ui.Transition{Animation: ui.Animation{Duration: m.FindSlide}, Opacity: true, Pose: true})).Children(func() {
-			ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Padding(8),
-				style.Radius(h.metrics.RadiusModal-1),
-				style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
-				style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder })).
-				Children(func() {
-					h.findQueryRow()
-					ui.Show(h.findBar.replaceShown, func() {
-						ui.Box().Style(style.Overflow(style.Clip),
-							style.Enter(style.Collapse(true)), style.Exit(style.Collapse(true)),
-							h.animateAttr(&ui.Transition{Animation: ui.Animation{Duration: m.FindSlide}})).Children(func() {
-							h.findReplaceRow()
-						})
-					})
-					ui.Dynamic(func() {
-						_ = h.findBar.rev.Get()
-						if h.findBar.err != "" {
-							ui.Text(i18n.T(h.ctrl.Language(), h.findBar.err)).Style(style.FontSize(10.5),
-								style.TextColor(func() style.Color { return h.pal.Get().SpellError }))
-						}
-					})
+			h.findQueryRow()
+			ui.Show(h.findBar.replaceShown, func() {
+				ui.Box().Style(style.Overflow(style.Clip),
+					style.Enter(style.Collapse(true)), style.Exit(style.Collapse(true)),
+					h.animateAttr(&ui.Transition{Animation: ui.Animation{Duration: m.FindSlide}})).Children(func() {
+					h.findReplaceRow()
 				})
+			})
+			ui.Dynamic(func() {
+				_ = h.findBar.rev.Get()
+				if h.findBar.err != "" {
+					ui.Text(i18n.T(h.ctrl.Language(), h.findBar.err)).Style(style.FontSize(10.5),
+						style.TextColor(func() style.Color { return h.pal.Get().SpellError }))
+				}
+			})
 		})
 	})
 }
@@ -447,34 +443,35 @@ func (h *windowHost) findQueryRow() {
 			})).ContentTransition(ui.ContentTransition{
 			Numeric: true, Animation: ui.Animation{Duration: m.DigitRoll},
 		})
-		ui.Dynamic(func() {
-			_ = h.findBar.rev.Get()
-			_ = h.findBar.replaceShown.Get()
-			disabled := h.findNavDisabled()
-			ui.Row().Style(style.Shrink(0), style.Align(style.Center), style.Gap(4)).Children(func() {
-				h.findIconButtonState(iconChevronUp, i18n.FindPrevious, 0, disabled, func() { h.stepFind(-1) })
-				h.findIconButtonState(iconChevronDown, i18n.FindNext, 0, disabled, func() { h.stepFind(1) })
-				rotation := float32(0)
-				if h.findBar.replaceShown.Peek() {
-					rotation = 90
-				}
-				h.findIconButton(iconChevronRight, i18n.FindToggleReplace, rotation, func() {
-					next := !h.findBar.replaceShown.Peek()
-					h.findBar.replaceShown.Set(next)
-					h.publishFind()
-					if !next && h.findBar.queryInput.Valid() {
-						h.findBar.queryInput.Focus()
-					}
+		ui.Row().Style(style.Shrink(0), style.Align(style.Center), style.Gap(4)).Children(func() {
+			ui.Dynamic(func() {
+				_ = h.findBar.rev.Get()
+				disabled := h.findNavDisabled()
+				ui.Row().Style(style.Shrink(0), style.Align(style.Center), style.Gap(4)).Children(func() {
+					h.findIconButtonState(iconChevronUp, i18n.FindPrevious, nil, disabled, func() { h.stepFind(-1) })
+					h.findIconButtonState(iconChevronDown, i18n.FindNext, nil, disabled, func() { h.stepFind(1) })
 				})
-				h.findIconButton(iconClose, i18n.FindClose, 0, func() { h.closeFind(true) })
 			})
+			h.findIconButton(iconChevronRight, i18n.FindToggleReplace, func() float32 {
+				if h.findBar.replaceShown.Get() { return 90 }
+				return 0
+			}, func() {
+				next := !h.findBar.replaceShown.Peek()
+				h.findBar.replaceShown.Set(next)
+				h.publishFind()
+				if !next && h.findBar.queryInput.Valid() {
+					h.findBar.queryInput.Focus()
+				}
+			})
+			h.findIconButton(iconClose, i18n.FindClose, nil, func() { h.closeFind(true) })
 		})
 	})
 }
-func (h *windowHost) findIconButton(icon *ui.SVG, key i18n.Key, rotation float32, fn func()) {
+func (h *windowHost) findIconButton(icon *ui.SVG, key i18n.Key, rotation func() float32, fn func()) {
 	h.findIconButtonState(icon, key, rotation, false, fn)
 }
-func (h *windowHost) findIconButtonState(icon *ui.SVG, key i18n.Key, rotation float32, disabled bool, fn func()) {
+func (h *windowHost) findIconButtonState(icon *ui.SVG, key i18n.Key, rotation func() float32, disabled bool, fn func()) {
+	m := theme.DefaultMotion()
 	tip := i18n.T(h.ctrl.Language(), key)
 	opacity := float32(1)
 	if disabled {
@@ -483,17 +480,25 @@ func (h *windowHost) findIconButtonState(icon *ui.SVG, key i18n.Key, rotation fl
 	button := ui.ButtonBase().Label(tip).Tooltip(tip).KeepFocus().OnClick(fn).Style(style.Width(22),
 		style.Height(22), style.Shrink(0), style.Radius(h.metrics.RadiusInner), style.Align(style.Center),
 		style.Justify(style.Center), style.Background(style.Transparent), style.Opacity(opacity),
+		h.animateAttr(h.hoverAnim()),
 		style.Dynamic(func() style.Attr {
 			pal := h.pal.Get()
 			return style.Of(
 				style.Hover(style.Background(pal.StateHover)),
-				style.Pressed(style.Background(pal.StatePressed)),
+				style.Pressed(style.Background(pal.StatePressed), style.Scale(h.pressScale(22))),
 			)
 		}))
 	button.Disabled(disabled)
 	button.Children(func() {
-		ui.Icon(icon).Style(style.Width(9), style.Height(9), style.Rotate(rotation),
-			style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
+		iconStyle := []style.Attr{
+			style.Width(9), style.Height(9),
+			style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }),
+		}
+		if rotation != nil {
+			iconStyle = append(iconStyle, style.Rotate(rotation),
+				h.animateAttr(&ui.Transition{Animation: ui.Animation{Duration: m.ChevronRotate}, Pose: true}))
+		}
+		ui.Icon(icon).Style(iconStyle...)
 	})
 }
 func (h *windowHost) findOptionButton(name, short i18n.Key, active bool, which int) {
@@ -511,6 +516,7 @@ func (h *windowHost) findOptionButton(name, short i18n.Key, active bool, which i
 			if active { return h.pal.Get().AccentTintBorder }
 			return style.Transparent
 		}),
+		h.animateAttr(h.hoverAnim()),
 		style.Dynamic(func() style.Attr {
 			pal := h.pal.Get()
 			hover := pal.StateHover
@@ -519,7 +525,7 @@ func (h *windowHost) findOptionButton(name, short i18n.Key, active bool, which i
 			}
 			return style.Of(
 				style.Hover(style.Background(hover)),
-				style.Pressed(style.Background(hover)),
+				style.Pressed(style.Background(hover), style.Scale(h.pressScale(24))),
 			)
 		}))
 	button.Children(func() {

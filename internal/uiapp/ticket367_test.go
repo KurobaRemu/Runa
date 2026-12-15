@@ -771,7 +771,17 @@ func TestTicket367ThemeCrossfadeZeroFlashAndPolaritySwap(t *testing.T) {
 	}
 	editorID := editor.ID()
 	layoutBefore := host.layoutRev.Peek()
+	metaBefore := host.metaRev.Peek()
 	workspaceBefore := host.workspaceSig.Peek()
+	assertThemeStable := func(stage string) {
+		t.Helper()
+		if host.layoutRev.Peek() != layoutBefore {
+			t.Fatalf("%s bumped layoutRev: %d -> %d", stage, layoutBefore, host.layoutRev.Peek())
+		}
+		if host.metaRev.Peek() != metaBefore {
+			t.Fatalf("%s bumped metaRev: %d -> %d", stage, metaBefore, host.metaRev.Peek())
+		}
+	}
 	if app.darkSig.Peek() || app.theme.Dark {
 		t.Fatal("theme fixture did not start in the light polarity")
 	}
@@ -783,19 +793,21 @@ func TestTicket367ThemeCrossfadeZeroFlashAndPolaritySwap(t *testing.T) {
 
 	app.toggleTheme()
 	tester.Frame()
+	assertThemeStable("theme crossfade start")
 	if app.tr == nil {
 		t.Fatal("toggleTheme did not start a transition")
 	}
 	if !tester.Animating() {
 		t.Fatal("theme transition did not request animation frames")
 	}
-	tester.Advance(180 * time.Millisecond)
+	for i := 0; i < 11; i++ {
+		tester.Advance(16 * time.Millisecond)
+		assertThemeStable("theme crossfade frame")
+	}
+	tester.Advance(4 * time.Millisecond)
+	assertThemeStable("theme crossfade midpoint")
 	if app.tr == nil {
 		t.Fatal("420ms theme transition finished too early")
-	}
-	if host.layoutRev.Peek() != layoutBefore {
-		t.Fatalf("theme crossfade bumped layoutRev mid-transition: %d -> %d",
-			layoutBefore, host.layoutRev.Peek())
 	}
 	if got, ok := host.editors[leaf.PaneID]; !ok || !got.Valid() || got.ID() != editorID {
 		t.Fatal("theme crossfade tore down the editor mid-transition")
@@ -822,10 +834,7 @@ func TestTicket367ThemeCrossfadeZeroFlashAndPolaritySwap(t *testing.T) {
 		t.Fatalf("dark theme target not applied: sig=%v dark=%v id=%s",
 			app.darkSig.Peek(), app.theme.Dark, app.theme.ID)
 	}
-	if host.layoutRev.Peek() != layoutBefore {
-		t.Fatalf("finished theme crossfade bumped layoutRev: %d -> %d",
-			layoutBefore, host.layoutRev.Peek())
-	}
+	assertThemeStable("finished theme crossfade")
 	if host.workspaceSig.Peek() != workspaceBefore {
 		t.Fatal("finished theme crossfade changed the workspace signature")
 	}
@@ -841,10 +850,15 @@ func TestTicket367ThemeCrossfadeZeroFlashAndPolaritySwap(t *testing.T) {
 
 	app.toggleTheme()
 	tester.Frame()
+	assertThemeStable("reverse theme crossfade start")
 	if app.tr == nil {
 		t.Fatal("reverse toggleTheme did not start a transition")
 	}
-	tester.Advance(440 * time.Millisecond)
+	for i := 0; i < 10; i++ {
+		tester.Advance(16 * time.Millisecond)
+		assertThemeStable("reverse theme crossfade frame")
+	}
+	tester.Advance(280 * time.Millisecond)
 	ticket367FinishTheme(app)
 	tester.Frame()
 	if app.tr != nil {
@@ -853,10 +867,7 @@ func TestTicket367ThemeCrossfadeZeroFlashAndPolaritySwap(t *testing.T) {
 	if app.darkSig.Peek() || app.theme.Dark {
 		t.Fatal("reverse toggleTheme did not restore the light polarity")
 	}
-	if host.layoutRev.Peek() != layoutBefore {
-		t.Fatalf("reverse theme crossfade bumped layoutRev: %d -> %d",
-			layoutBefore, host.layoutRev.Peek())
-	}
+	assertThemeStable("reverse theme crossfade finish")
 	if got, ok := host.editors[leaf.PaneID]; !ok || got.ID() != editorID {
 		t.Fatal("reverse theme crossfade tore down the editor")
 	}
@@ -866,6 +877,94 @@ func TestTicket367ThemeCrossfadeZeroFlashAndPolaritySwap(t *testing.T) {
 		t.Fatalf("Sun did not replace back to Moon: mask diff=%d", diff)
 	}
 	assertCleanGraph(t, tester)
+}
+
+func TestTicket367ThemeReversalMidCrossfade(t *testing.T) {
+	mount := func(t *testing.T, appearance settings.Appearance) (*App, *ui.Tester) {
+		t.Helper()
+		app, _, tester := mountRenderedApp(t, 900, 640, func(t *testing.T, controller *Controller) {
+			cfg := controller.Config()
+			cfg.Appearance = appearance
+			if err := controller.UpdateSettings(cfg); err != nil {
+				t.Fatal(err)
+			}
+			openTestFolder(t, controller, "sample.md")
+		})
+		for i := 0; i < 3; i++ {
+			tester.Frame()
+		}
+		ticket366Settle(t, tester)
+		if app.theme.ID != theme.IDRunaPaper || app.darkSig.Peek() {
+			t.Fatalf("theme reversal fixture did not start light: id=%s dark=%v",
+				app.theme.ID, app.darkSig.Peek())
+		}
+		return app, tester
+	}
+	advanceMid := func(t *testing.T, app *App, tester *ui.Tester) {
+		t.Helper()
+		app.toggleTheme()
+		tester.Frame()
+		tester.Advance(80 * time.Millisecond)
+		if app.tr == nil {
+			t.Fatal("theme crossfade ended before the mid-crossfade reversal")
+		}
+		if app.theme.ID != theme.IDRunaPaper {
+			t.Fatalf("mid-crossfade theme ID = %s, want %s", app.theme.ID, theme.IDRunaPaper)
+		}
+		if app.pal.Peek().Canvas == theme.RunaPaperInk.Light.Palette.Canvas {
+			t.Fatal("theme crossfade did not advance at 80ms")
+		}
+	}
+	settle := func(t *testing.T, app *App, tester *ui.Tester) {
+		t.Helper()
+		tester.Frame()
+		tester.Advance(440 * time.Millisecond)
+		ticket367FinishTheme(app)
+		tester.Frame()
+		if app.tr != nil {
+			t.Fatal("reversed theme crossfade did not finish")
+		}
+		if app.theme.ID != theme.IDRunaPaper || app.darkSig.Peek() {
+			t.Fatalf("reversed theme did not settle to light: id=%s dark=%v",
+				app.theme.ID, app.darkSig.Peek())
+		}
+	}
+
+	t.Run("toggle", func(t *testing.T) {
+		app, tester := mount(t, settings.AppearanceLight)
+		advanceMid(t, app, tester)
+		app.toggleTheme()
+		if app.tr == nil || app.tr.To.ID != theme.IDRunaPaper {
+			got := "<nil>"
+			if app.tr != nil {
+				got = app.tr.To.ID
+			}
+			t.Fatalf("mid-crossfade toggle target = %s, want %s", got, theme.IDRunaPaper)
+		}
+		settle(t, app, tester)
+	})
+
+	t.Run("preferences_dark_to_light", func(t *testing.T) {
+		app, tester := mount(t, settings.AppearanceDark)
+		advanceMid(t, app, tester)
+		next := app.ctrl.Config()
+		if next.Appearance != settings.AppearanceDark {
+			t.Fatalf("preference fixture appearance = %s, want dark", next.Appearance)
+		}
+		next.Appearance = settings.AppearanceLight
+		app.applySettings(next)
+		if app.tr == nil || app.tr.To.ID != theme.IDRunaPaper {
+			got := "<nil>"
+			if app.tr != nil {
+				got = app.tr.To.ID
+			}
+			t.Fatalf("mid-crossfade preferences target = %s, want %s", got, theme.IDRunaPaper)
+		}
+		settle(t, app, tester)
+		if got := app.ctrl.Config().Appearance; got != settings.AppearanceLight {
+			t.Fatalf("appearance = %s, want light", got)
+		}
+	})
 }
 
 func TestTicket367PrefsFineGrainedTogglesPreserveScrollAndFocus(t *testing.T) {

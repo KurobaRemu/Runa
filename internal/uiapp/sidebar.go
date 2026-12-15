@@ -419,9 +419,13 @@ func (h *windowHost) outlineRow(win *shell.WindowState, md *shell.ManagedDoc, he
 		style.Padding(0, 8, 0, float32(8+(min(heading.Level, 3)-1)*12)),
 		h.animateAttr(theme.HoverTransition(theme.DefaultMotion())))
 	if active {
-		row.Style(style.Background(func() style.Color { return h.pal.Get().StateSelected }),
-			style.Pressed(style.Background(h.pal.Get().StatePressed),
-				style.Scale(h.pressScale(220))))
+		row.Style(style.Dynamic(func() style.Attr {
+			pal := h.pal.Get()
+			return style.Of(
+				style.Background(pal.StateSelected),
+				style.Pressed(style.Background(pal.StatePressed), style.Scale(h.pressScale(220))),
+			)
+		}))
 	} else {
 		row.Style(style.Dynamic(func() style.Attr {
 			pal := h.pal.Get()

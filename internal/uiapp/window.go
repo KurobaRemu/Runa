@@ -1060,6 +1060,8 @@ func (h *windowHost) sampleTabsOverflow() bool {
 	return false
 }
 
+const tabsRightReserve = 104
+
 func (h *windowHost) measureTabsOverflow(ids []string, width float32) bool {
 	right := float32(0)
 	valid := true
@@ -1081,7 +1083,7 @@ func (h *windowHost) measureTabsOverflow(ids []string, width float32) bool {
 	if !valid {
 		return false
 	}
-	overflow := len(ids) > 1 && right > width-4
+	overflow := len(ids) > 1 && right > width-tabsRightReserve-4
 	if h.tabsOverflow.Peek() != overflow {
 		h.tabsOverflow.Set(overflow)
 	}
@@ -1598,8 +1600,8 @@ func (h *windowHost) workspaceZ(win *shell.WindowState) {
 		})
 		ui.Show(func() bool { return !h.sidebarVisible.Get() }, func() {
 			ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0),
-				style.Enter(style.Opacity(0)),
-				h.animateAttr(&ui.Transition{Animation: ui.Animation{Duration: m.HoverOut, Delay: m.Panel}, Opacity: true})).PassThrough(true).Children(func() {
+				style.Enter(style.Opacity(0), style.X(-8)),
+				h.animateAttr(&ui.Transition{Animation: ui.Animation{Duration: m.HoverOut, Delay: m.Panel}, Opacity: true, Pose: true})).PassThrough(true).Children(func() {
 				ui.Dynamic(func() {
 					_ = h.metaRev.Get()
 					_ = h.scrollSpyRev.Get()
@@ -1656,33 +1658,45 @@ func (h *windowHost) focusActiveEditor() {
 }
 
 func (a *App) toggleTheme() {
+	a.mu.Lock()
+	currentDark := a.theme.Dark
+	if a.tr != nil {
+		currentDark = a.tr.To.Dark
+	}
 	target := a.pair.Dark
-	if a.theme.Dark {
+	if currentDark {
 		target = a.pair.Light
 	}
+	a.mu.Unlock()
 	a.startTransition(target)
 }
 
 func (a *App) startTransition(target theme.Theme) {
-	if a.theme.ID == target.ID {
-		return
-	}
 	reduce := false
 	for _, host := range a.hostsList() {
 		if host.ctx != nil && host.ctx.Preferences().ReduceMotion {
 			reduce = true
 		}
 	}
-	a.tr = theme.NewTransition(a.theme, target, reduce)
-	a.trStart, a.flipped, a.flippedDark = time.Time{}, false, a.theme.Dark
-	if a.trDone != nil {
+	a.mu.Lock()
+	if (a.tr == nil && a.theme.ID == target.ID) || (a.tr != nil && a.tr.To.ID == target.ID) {
+		a.mu.Unlock()
+		return
+	}
+	from := a.theme
+	a.tr = theme.NewTransition(from, target, reduce)
+	a.trStart, a.flipped, a.flippedDark = time.Time{}, false, from.Dark
+	previousDone := a.trDone
+	a.trDone = make(chan struct{})
+	a.mu.Unlock()
+
+	if previousDone != nil {
 		select {
-		case <-a.trDone:
+		case <-previousDone:
 		default:
-			close(a.trDone)
+			close(previousDone)
 		}
 	}
-	a.trDone = make(chan struct{})
 	if reduce {
 		a.applyTheme(target)
 		a.setNativeTheme(target)
@@ -1712,11 +1726,15 @@ func (a *App) setNativeTheme(target theme.Theme) {
 }
 
 func (a *App) finishTransition() {
+	a.mu.Lock()
 	if a.tr == nil {
+		a.mu.Unlock()
 		return
 	}
 	tr, done := a.tr, a.trDone
 	a.tr, a.trDone = nil, nil
+	a.trStart, a.flipped, a.flippedDark = time.Time{}, false, false
+	a.mu.Unlock()
 	a.applyTheme(tr.To)
 	a.setNativeTheme(tr.To)
 	a.refreshSourceSessions()
@@ -1733,22 +1751,42 @@ func (a *App) finishTransition() {
 
 func (a *App) onFrame(f ui.Frame) bool {
 	a.frames.Add(1)
-	if a.tr == nil {
-		return a.capture
+	a.mu.Lock()
+	tr := a.tr
+	if tr == nil {
+		capture := a.capture
+		a.mu.Unlock()
+		return capture
 	}
 	if a.trStart.IsZero() {
 		a.trStart = f.Now
 	}
+	start := a.trStart
+	a.mu.Unlock()
+
 	duration := theme.DefaultMotion().ThemeCrossfade
 	if duration <= 0 {
 		duration = theme.TransitionDuration
 	}
-	progress := min(float32(f.Now.Sub(a.trStart))/float32(duration), 1)
-	cur := a.tr.Frame(f.Now.Sub(a.trStart))
-	a.applyTheme(cur)
-	if cur.Dark != a.flippedDark {
+	elapsed := f.Now.Sub(start)
+	progress := min(float32(elapsed)/float32(duration), 1)
+	cur := tr.Frame(elapsed)
+
+	a.mu.Lock()
+	if a.tr != tr || !a.trStart.Equal(start) {
+		active := a.tr != nil
+		a.mu.Unlock()
+		return active || a.capture
+	}
+	flipped := cur.Dark != a.flippedDark
+	if flipped {
 		a.flipped = true
 		a.flippedDark = cur.Dark
+	}
+	a.mu.Unlock()
+
+	a.applyTheme(cur)
+	if flipped {
 		a.setNativeTheme(cur)
 	}
 	if progress >= 1 {
@@ -1780,14 +1818,16 @@ func (a *App) applyTheme(t theme.Theme) {
 	if prefsCtx != nil {
 		prefsCtx.SetTheme(t.ToUITheme())
 	}
-	a.bumpMeta()
 }
 
 func (a *App) WaitTransition() <-chan struct{} {
-	if a.trDone != nil {
-		return a.trDone
+	a.mu.Lock()
+	done := a.trDone
+	a.mu.Unlock()
+	if done != nil {
+		return done
 	}
-	done := make(chan struct{})
+	done = make(chan struct{})
 	close(done)
 	return done
 }

@@ -85,9 +85,11 @@ func (h *windowHost) toastViewport(v ui.Element) {
 
 func (h *windowHost) toastView(t ui.ToastParts) {
 	m := theme.DefaultMotion()
-	t.Root.Style(style.Padding(1), style.Radius(h.metrics.RadiusModal),
-		style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
+	t.Root.Style(style.Radius(h.metrics.RadiusModal),
+		style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
+		style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
 		style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationToast) }),
+		style.Overflow(style.Clip),
 		style.Enter(style.Opacity(0), style.Y(-10)),
 		style.Exit(style.Opacity(0), style.Y(-8)),
 		h.animateAttr(&ui.Transition{
@@ -100,16 +102,31 @@ func (h *windowHost) toastView(t ui.ToastParts) {
 			}
 			return h.pal.Get().Accent
 		}
-		ui.Row().Style(style.Padding(6, 12, 6, 12), style.Radius(h.metrics.RadiusModal-1),
-			style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
-			style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
-			style.Align(style.Center), style.Gap(6)).Children(func() {
+		ui.Row().Style(style.Padding(6, 12, 6, 12), style.Align(style.Center), style.Gap(6)).Children(func() {
 			ui.Box().Style(style.Width(6), style.Height(6), style.Radius(3), style.Background(dot), style.Shrink(0))
 			ui.Text(t.Title).Style(style.FontSize(12), style.NoWrap(true),
 				style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
 			if t.Description != "" {
 				ui.Text(t.Description).Style(style.FontSize(11.5), style.NoWrap(true),
 					style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
+			}
+			if t.Action != "" {
+				action := t.ActionButton().Style(style.Height(22), style.Padding(0, 8, 0, 8),
+					style.Shrink(0), style.Radius(h.metrics.RadiusInner),
+					style.Background(func() style.Color { return h.pal.Get().AccentTintBg }),
+					style.BorderWidth(1),
+					style.BorderColor(func() style.Color { return h.pal.Get().AccentTintBorder }),
+					h.animateAttr(h.hoverAnim()),
+					style.Dynamic(func() style.Attr {
+						pal := h.pal.Get()
+						hover := style.Background(pal.AccentTintHover)
+						border := style.BorderColor(pal.Accent.Alpha(0.45))
+						return style.Of(style.Hover(hover, border), style.Pressed(hover, border))
+					}))
+				action.Children(func() {
+					ui.Text(t.Action).Style(style.FontSize(11.5), style.NoWrap(true),
+						style.TextColor(func() style.Color { return h.pal.Get().Accent }))
+				})
 			}
 		})
 	})

@@ -206,6 +206,8 @@ func (a *App) applySettings(next settings.Settings) {
 	a.mu.Lock()
 	a.pair = pairFor(next)
 	prefs := a.prefsWin
+	activeTheme := a.theme
+	transitionActive := a.tr != nil
 	a.mu.Unlock()
 	if a.ctrl.Language() != oldLang {
 		mygo.App.SetMenu(a.buildMenu())
@@ -234,10 +236,13 @@ func (a *App) applySettings(next settings.Settings) {
 			}
 		}
 	}
-	if target := a.themeFor(next); a.tr != nil || target.ID != a.theme.ID {
+	if target := a.themeFor(next); transitionActive || target.ID != activeTheme.ID {
 		a.startTransition(target)
 	}
-	*a.rt = *a.theme.ToRichtextTheme(a.ctrl.Typography())
+	a.mu.Lock()
+	activeTheme = a.theme
+	a.mu.Unlock()
+	*a.rt = *activeTheme.ToRichtextTheme(a.ctrl.Typography())
 	a.applySpellingSettings(previous, next)
 	a.refreshSourceSessions()
 	a.syncPrefs()
@@ -482,7 +487,8 @@ func (p *prefsState) toggle(key i18n.Key, get func(settings.Settings) bool, set 
 					return p.app.pal.Get().Accent
 				}
 				return p.app.pal.Get().WellBorder
-			}))
+			}),
+			p.animateAttr(&ui.Transition{Animation: ui.Animation{Duration: m.SwitchSlide}, Colors: true}))
 		sw.Children(func() {
 			ui.Box().Style(style.Width(13), style.Height(13), style.Radius(999),
 				style.Background(func() style.Color { return p.app.pal.Get().SwitchKnob }),
@@ -523,8 +529,10 @@ func (p *prefsState) choice(key i18n.Key, options []prefsOption, current func() 
 						return style.Transparent
 					}),
 					style.Dynamic(func() style.Attr {
-						pal := p.app.pal.Get()
-						return style.Of(style.Hover(style.Background(pal.StateHover)))
+						if current() == opt.value {
+							return style.Of()
+						}
+						return style.Of(style.Hover(style.Background(p.app.pal.Get().StateHover)))
 					}))
 				btn.Children(func() {
 					ui.Text(func() string { return opt.label(p.language()) }).Style(style.FontSize(11.5), style.NoWrap(true),
@@ -633,7 +641,13 @@ func (p *prefsState) themeCards(key i18n.Key, dark bool, current func() string, 
 				card := ui.ButtonBase().Label(th.Name).KeepFocus().OnClick(func() { set(th.ID) }).Style(
 					style.Width(0), style.Grow(1), style.Height(36), style.Padding(0, 8, 0, 8), style.Radius(8),
 					style.Direction(style.Horizontal), style.Align(style.Center), style.Gap(8),
-					style.Background(func() style.Color { return p.app.pal.Get().Surface }),
+					style.Background(func() style.Color {
+						pal := p.app.pal.Get()
+						if current() == th.ID {
+							return pal.Surface
+						}
+						return pal.WellBg
+					}),
 					style.BorderWidth(1),
 					style.BorderColor(func() style.Color {
 						if current() == th.ID {
@@ -642,8 +656,10 @@ func (p *prefsState) themeCards(key i18n.Key, dark bool, current func() string, 
 						return p.app.pal.Get().BorderSubtle
 					}),
 					style.Dynamic(func() style.Attr {
-						pal := p.app.pal.Get()
-						return style.Of(style.Hover(style.Background(pal.StateHover)))
+						if current() == th.ID {
+							return style.Of()
+						}
+						return style.Of(style.Hover(style.Background(p.app.pal.Get().StateHover)))
 					}))
 				card.Children(func() {
 					ui.Row().Style(style.Width(32), style.Height(22), style.Padding(0, 4, 0, 4), style.Gap(3),
@@ -652,7 +668,7 @@ func (p *prefsState) themeCards(key i18n.Key, dark bool, current func() string, 
 						style.Justify(style.Center)).Children(func() {
 						ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4),
 							style.Background(th.Palette.Canvas), style.BorderWidth(1),
-							style.BorderColor(th.Palette.BorderSubtle))
+							style.BorderColor(th.Palette.Border))
 						ui.Box().Style(style.Width(8), style.Height(8), style.Radius(4),
 							style.Background(th.Palette.Accent))
 					})

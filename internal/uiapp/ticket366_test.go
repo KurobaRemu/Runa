@@ -557,13 +557,13 @@ func TestTicket366TabStripPositionMatchHoverAndMask(t *testing.T) {
 	})
 
 	t.Run("overflow_mask_persistent_scroll", func(t *testing.T) {
-		app, host, tester := mountRenderedApp(t, 640, 600, func(t *testing.T, controller *Controller) {
+		app, host, tester := mountRenderedApp(t, 680, 600, func(t *testing.T, controller *Controller) {
 			openTestFolder(t, controller, "sample.md", "notes.md", "README.md")
 		})
 		ticket366Settle(t, tester)
 		win := app.ctrl.App().ActiveWindow()
 		if host.tabsOverflow.Peek() {
-			t.Fatal("three normal tabs unexpectedly overflow at 640pt")
+			t.Fatal("three normal tabs unexpectedly overflow at 680pt")
 		}
 		beforeIDs := map[string]uint64{}
 		for _, tab := range win.Tabs {
@@ -598,11 +598,18 @@ func TestTicket366TabStripPositionMatchHoverAndMask(t *testing.T) {
 		activeID := win.ActiveTabID
 		activePillID := host.pillsByID[activeID].ID()
 		pill := host.pillsByID[activeID].Bounds()
-		if pill.X+pill.W <= 640 {
-			t.Fatalf("fourth tab does not overflow the viewport: pill=%+v", pill)
+		if pill.X+pill.W <= 680-tabsRightReserve-4 {
+			t.Fatalf("fourth tab does not cross the right-action overflow threshold: pill=%+v", pill)
 		}
 		if pill.X > 610 || pill.X+pill.W <= 638 {
 			t.Fatalf("active tab does not cover the mask sample points: pill=%+v", pill)
+		}
+
+		tester.Resize(640, 600)
+		tester.Frame()
+		ticket366Settle(t, tester)
+		if !host.tabsOverflow.Peek() {
+			t.Fatal("overflow mask deactivated while narrowing into the viewport edge")
 		}
 		sampleY := pill.Y + 2
 		maskedSolid := ticket366Pixel(tester.Image(), 640, 600, ui.Point{X: 610, Y: sampleY})

@@ -476,10 +476,12 @@ func (h *windowHost) paletteOverlay() {
 					return 0
 				}
 				return max((h.ctx.Size().Get().Width-panelWidth())/2, 0)
-			}), style.Shrink(0), style.Padding(1), style.Radius(h.metrics.RadiusModal),
+			}), style.Shrink(0), style.Radius(h.metrics.RadiusModal),
 			style.Width(panelWidth),
-			style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
+			style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
+			style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
 			style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationModal) }),
+			style.Overflow(style.Clip),
 			style.Enter(style.Opacity(0), style.Scale(m.PaletteScale), style.Y(-m.PaletteOffsetY)),
 			style.Exit(style.Opacity(0), style.Scale(m.PaletteScale), style.Y(-m.PaletteOffsetY)),
 			h.animateAttr(&ui.Transition{
@@ -488,14 +490,9 @@ func (h *windowHost) paletteOverlay() {
 			}))
 		panel.KeepFocus().Children(func() {
 			ui.Watch(func() string { return h.palette.query.Get() }, func(string, string) { h.onPaletteQuery() })
-			ui.Column().Style(style.Width(style.Fill), style.Radius(h.metrics.RadiusModal-1),
-				style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
-				style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
-				style.Overflow(style.Clip)).Children(func() {
-				h.paletteInputRow()
-				h.paletteList()
-				h.paletteFooter()
-			})
+			h.paletteInputRow()
+			h.paletteList()
+			h.paletteFooter()
 		})
 	})
 }
