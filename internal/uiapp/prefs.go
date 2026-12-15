@@ -286,6 +286,12 @@ func (p *prefsState) tabs(lang i18n.Lang) {
 			}).Style(
 				style.Width(0), style.Grow(1), style.Height(style.Fill), style.Radius(6),
 				style.Align(style.Center), style.Justify(style.Center),
+				style.Shadow(func() []style.BoxShadow {
+					if !active {
+						return nil
+					}
+					return p.app.pal.Get().Shadows(theme.ElevationControl)
+				}),
 				style.Background(func() style.Color {
 					if active {
 						return p.app.pal.Get().SegThumb
@@ -344,7 +350,7 @@ func (p *prefsState) toggle(lang i18n.Lang, key i18n.Key, on bool, set func(bool
 				return p.app.pal.Get().CheckboxBorder
 			})).Children(func() {
 			ui.Box().Style(style.Width(12), style.Height(12), style.Radius(6),
-				style.Background(func() style.Color { return p.app.pal.Get().SegThumb }))
+				style.Background(func() style.Color { return p.app.pal.Get().SwitchKnob }))
 		})
 	})
 }
@@ -360,6 +366,12 @@ func (p *prefsState) choice(lang i18n.Lang, key i18n.Key, options []prefsOption,
 				ui.ButtonBase().Label(label).KeepFocus().OnClick(func() { set(option.value) }).Style(
 					style.Width(0), style.Grow(1), style.Height(style.Fill), style.Radius(5),
 					style.Align(style.Center), style.Justify(style.Center),
+					style.Shadow(func() []style.BoxShadow {
+						if !active {
+							return nil
+						}
+						return p.app.pal.Get().Shadows(theme.ElevationControl)
+					}),
 					style.Background(func() style.Color {
 						if active {
 							return p.app.pal.Get().SegThumb

@@ -4,6 +4,7 @@ import (
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/keymap"
 	"github.com/KurobaRemu/Runa/internal/shell"
+	"github.com/KurobaRemu/Runa/internal/theme"
 	"github.com/KurobaRemu/Runa/internal/workspace"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -34,7 +35,7 @@ func (h *windowHost) sidebarTop() {
 	ui.Row().Style(style.Width(style.Fill), style.Height(h.titleBarHeight()), style.Shrink(0),
 		style.PaddingRight(10), style.PaddingLeft(inset), style.Align(style.Center)).DragWindow().Children(func() {
 		ui.Spacer()
-		h.iconButton(iconSidebar, i18n.ToolbarToggleSidebar, 16, 13, func() { h.ctrl.ToggleSidebarIn(h.id) })
+		h.iconButton(iconSidebar, i18n.ToolbarToggleSidebar, 15, 15, func() { h.ctrl.ToggleSidebarIn(h.id) })
 	})
 }
 func (h *windowHost) sidebarSegments(win *shell.WindowState) {
@@ -47,6 +48,12 @@ func (h *windowHost) sidebarSegments(win *shell.WindowState) {
 			ui.ButtonBase().Label(i18n.T(lang, key)).KeepFocus().OnClick(func() { h.ctrl.SetPanelIn(h.id, panel) }).Style(
 				style.Width(0), style.Grow(1), style.Height(style.Fill), style.Direction(style.Horizontal),
 				style.Align(style.Center), style.Justify(style.Center), style.Radius(h.metrics.RadiusInner),
+				style.Shadow(func() []style.BoxShadow {
+					if !active {
+						return nil
+					}
+					return h.pal.Get().Shadows(theme.ElevationControl)
+				}),
 				style.Background(func() style.Color {
 					if active {
 						return h.pal.Get().SegThumb
@@ -100,17 +107,29 @@ func (h *windowHost) fileTreeEmpty() {
 			style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
 		btn := ui.ButtonBase().Label(label).OnClick(h.openFolder).Style(style.Height(26),
 			style.Padding(0, 12, 0, 12), style.Radius(h.metrics.RadiusInner),
-			style.Background(func() style.Color { return h.pal.Get().Surface }), style.BorderWidth(1),
-			style.BorderColor(func() style.Color { return h.pal.Get().Border }))
+			style.Background(func() style.Color { return h.pal.Get().AccentTintBg }), style.BorderWidth(1),
+			style.BorderColor(func() style.Color { return h.pal.Get().AccentTintBorder }),
+			style.Dynamic(func() style.Attr {
+				pal := h.pal.Get()
+				return style.Of(
+					style.Hover(style.Background(pal.AccentTintHover), style.BorderColor(pal.Accent.Alpha(0.45))),
+					style.Pressed(style.Background(pal.AccentTintHover), style.BorderColor(pal.Accent.Alpha(0.45))),
+				)
+			}))
 		btn.Children(func() {
-			ui.Text(label).Style(style.FontSize(12), style.TextColor(func() style.Color { return h.pal.Get().Text }))
+			ui.Text(label).Style(style.FontSize(12), style.TextColor(func() style.Color { return h.pal.Get().Accent }))
 		})
 		ui.Text(keymap.Default().FormatCommand(keymap.CmdOpenFolder)).Style(style.FontSize(11),
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
 		tour := i18n.T(lang, i18n.EmptyTour)
 		ui.ButtonBase().Label(tour).KeepFocus().OnClick(h.openTour).Style(style.Height(24), style.Padding(0, 10, 0, 10),
 			style.Radius(h.metrics.RadiusInner), style.Background(style.Transparent),
-			style.Hover(style.Background(style.Palette.SurfaceHover))).Children(func() {
+			style.Dynamic(func() style.Attr {
+				return style.Of(
+					style.Hover(style.Background(h.pal.Get().StateHover)),
+					style.Pressed(style.Background(h.pal.Get().StatePressed)),
+				)
+			})).Children(func() {
 			ui.Text(tour).Style(style.FontSize(11.5), style.TextColor(func() style.Color { return h.pal.Get().Accent }))
 		})
 	})
@@ -127,15 +146,20 @@ func (h *windowHost) treeRow(tree *workspace.Tree, node *workspace.Node, depth i
 		style.Radius(h.metrics.RadiusInner), style.Align(style.Center), style.Gap(6),
 		style.Padding(0, 6, 0, float32(6+depth*14)))
 	if active { row.Style(style.Background(func() style.Color { return h.pal.Get().StateSelected }))
-	} else { row.Style(style.Hover(style.Background(style.Palette.SurfaceHover))) }
+	} else { row.Style(style.Dynamic(func() style.Attr {
+		return style.Of(
+			style.Hover(style.Background(h.pal.Get().StateHover)),
+			style.Pressed(style.Background(h.pal.Get().StatePressed)),
+		)
+	})) }
 	row.PopoverMenu(func(m *ui.Menu) { h.treeMenu(m, tree, node) })
 	row.Children(func() {
 		if node.IsDir {
-			icon := iconRight
+			rotation := float32(0)
 			if node.Expanded {
-				icon = iconDown
+				rotation = 90
 			}
-			ui.Icon(icon).Style(style.Width(9), style.Height(9), style.Shrink(0),
+			ui.Icon(iconChevronRight).Style(style.Width(9), style.Height(9), style.Shrink(0), style.Rotate(rotation),
 				style.TextColor(func() style.Color { return h.pal.Get().TextMuted.Alpha(0.8) }))
 			ui.Icon(iconFolder).Style(style.Width(14), style.Height(14), style.Shrink(0),
 				style.TextColor(func() style.Color { return h.pal.Get().TextMuted }))
@@ -200,7 +224,12 @@ func (h *windowHost) outlineRow(win *shell.WindowState, md *shell.ManagedDoc, he
 	row := ui.Row().Style(style.Width(style.Fill), style.Height(27), style.Shrink(0), style.Radius(h.metrics.RadiusInner),
 		style.Align(style.Center), style.Gap(6), style.Padding(0, 8, 0, float32(8+(min(heading.Level, 3)-1)*12))).KeepFocus()
 	if active { row.Style(style.Background(func() style.Color { return h.pal.Get().StateSelected }))
-	} else { row.Style(style.Hover(style.Background(style.Palette.SurfaceHover))) }
+	} else { row.Style(style.Dynamic(func() style.Attr {
+		return style.Of(
+			style.Hover(style.Background(h.pal.Get().StateHover)),
+			style.Pressed(style.Background(h.pal.Get().StatePressed)),
+		)
+	})) }
 	row.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind != ui.PointerPress || md == nil || md.Doc == nil {
 			return

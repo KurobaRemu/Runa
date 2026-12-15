@@ -3,6 +3,7 @@ package uiapp
 import (
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/shell"
+	"github.com/KurobaRemu/Runa/internal/theme"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
@@ -125,7 +126,7 @@ func (h *windowHost) railCard(win *shell.WindowState, headings []richtext.Headin
 		style.Radius(h.metrics.RadiusInner), style.Align(style.Center),
 		style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
 		style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
-		style.Shadow(func() style.BoxShadow { return style.BoxShadow{Y: 4, Blur: 14, Color: h.pal.Get().Border.Alpha(0.16)} })).PassThrough(true).Children(func() {
+		style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationPopover) })).PassThrough(true).Children(func() {
 		ui.Text(crumb).Style(style.FontSize(11.5), style.NoWrap(true),
 			style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
 	})

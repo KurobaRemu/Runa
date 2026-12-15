@@ -12,6 +12,7 @@ import (
 
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/shell"
+	"github.com/KurobaRemu/Runa/internal/theme"
 	"github.com/KurobaRemu/Runa/internal/tour"
 	"github.com/KurobaRemu/Runa/internal/workspace"
 	"github.com/egoist/mygo/style"
@@ -58,8 +59,8 @@ func (h *windowHost) glass(radius float32) []style.Attr {
 		style.BorderWidth(1),
 		style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }),
 		style.Radius(radius),
-		style.Shadow(func() style.BoxShadow {
-			return style.BoxShadow{Y: 8, Blur: 24, Color: h.pal.Get().Border.Alpha(0.18)}
+		style.Shadow(func() []style.BoxShadow {
+			return h.pal.Get().Shadows(theme.ElevationPopover)
 		}),
 	}
 }
@@ -150,19 +151,26 @@ func (h *windowHost) sourceToggle(lang i18n.Lang, win *shell.WindowState) {
 		h.ctrl.ToggleSourceMode()
 		h.bump(h.metaRev)
 	}).Style(style.Width(style.Fill), style.Height(25), style.Radius(5), style.Align(style.Center),
-		style.Justify(style.Center), style.Background(func() style.Color { return h.pal.Get().Surface }),
-		style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().Border }),
-		style.Hover(style.Background(style.Palette.SurfaceHover))).Children(func() {
-		ui.Text(label).Style(style.FontSize(11.5), style.TextColor(func() style.Color { return h.pal.Get().TextSecondary }))
+		style.Justify(style.Center), style.Background(func() style.Color { return h.pal.Get().AccentTintBg }),
+		style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().AccentTintBorder }),
+		style.Dynamic(func() style.Attr {
+			pal := h.pal.Get()
+			return style.Of(
+				style.Hover(style.Background(pal.AccentTintHover), style.BorderColor(pal.Accent.Alpha(0.45))),
+				style.Pressed(style.Background(pal.AccentTintHover), style.BorderColor(pal.Accent.Alpha(0.45))),
+			)
+		})).Children(func() {
+		ui.Text(label).Style(style.FontSize(11.5), style.TextColor(func() style.Color { return h.pal.Get().Accent }))
 	})
 }
 
 func (h *windowHost) treeMenu(m *ui.Menu, tree *workspace.Tree, node *workspace.Node) {
 	h.statsOpen.Set(false)
 	lang := h.ctrl.Language()
-	m.Style(style.Padding(4), style.Radius(h.metrics.RadiusControl), style.Background(style.Palette.Surface),
-		style.BorderWidth(1), style.BorderColor(style.Palette.Border),
-		style.Shadow(style.BoxShadow{Y: 6, Blur: 20, Color: style.Palette.Border})).
+	pal := h.pal.Get()
+	m.Style(style.Padding(4), style.Radius(h.metrics.RadiusControl),
+		style.Background(pal.ElevatedBg), style.BorderWidth(1), style.BorderColor(pal.ElevatedBorder),
+		style.Shadow(pal.Shadows(theme.ElevationPopover))).
 		ItemStyle(style.Radius(h.metrics.RadiusInner))
 	m.Item(i18n.T(lang, i18n.SidebarNewFile)).OnClick(func() { h.newTreeEntry(tree, node, false) })
 	m.Item(i18n.T(lang, i18n.SidebarNewFolder)).OnClick(func() { h.newTreeEntry(tree, node, true) })
@@ -407,7 +415,7 @@ func (a *App) cliOverlay() {
 	ui.Shortcut(0, ui.KeyEscape, a.closeCLI)
 	ui.Box().Label(i18n.T(lang, i18n.InstallCLI)).Style(style.Position(style.Absolute),
 		style.Left(0), style.Right(0), style.Top(0), style.Bottom(0), style.Align(style.Center),
-		style.Justify(style.Center), style.Background(func() style.Color { return a.pal.Get().Canvas.Alpha(0.54) })).
+		style.Justify(style.Center), style.Background(func() style.Color { return a.pal.Get().BackdropScrim })).
 		KeepFocus().OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress {
 			a.closeCLI()
@@ -416,8 +424,8 @@ func (a *App) cliOverlay() {
 		ui.Column().Style(style.Width(420), style.Padding(16), style.Gap(12), style.Radius(a.metrics.RadiusModal),
 			style.Background(func() style.Color { return a.pal.Get().ElevatedBg }),
 			style.BorderWidth(1), style.BorderColor(func() style.Color { return a.pal.Get().ElevatedBorder }),
-			style.Shadow(func() style.BoxShadow {
-				return style.BoxShadow{Y: 12, Blur: 34, Color: a.pal.Get().Border.Alpha(0.22)}
+			style.Shadow(func() []style.BoxShadow {
+				return a.pal.Get().Shadows(theme.ElevationModal)
 			})).Children(func() {
 			ui.Text(a.cliTitle.Get()).Style(style.FontSize(13), style.FontWeight(600),
 				style.TextColor(func() style.Color { return a.pal.Get().Text }))

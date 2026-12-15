@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/shell"
+	"github.com/KurobaRemu/Runa/internal/theme"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -191,7 +192,13 @@ func (h *windowHost) wordBadge(source string) {
 		style.Padding(0, 10, 0, 10), style.Radius(999), style.Align(style.Center),
 		style.Background(func() style.Color { return h.pal.Get().WordBadgeBg }), style.BorderWidth(1),
 		style.BorderColor(func() style.Color { return h.pal.Get().BorderSubtle }),
-		style.Hover(style.Background(style.Palette.SurfaceHover))).Children(func() {
+		style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationControl) }),
+		style.Dynamic(func() style.Attr {
+			return style.Of(
+				style.Hover(style.Background(h.pal.Get().StateHover)),
+				style.Pressed(style.Background(h.pal.Get().StatePressed)),
+			)
+		})).Children(func() {
 		ui.Text(text).Style(style.FontSize(11.5), style.FontFeatures("tnum"),
 			style.TextColor(func() style.Color { return h.pal.Get().TextMuted }), style.NoWrap(true))
 	})
@@ -224,7 +231,9 @@ func (h *windowHost) toast() {
 	}
 	ui.Row().Style(style.Position(style.Absolute), style.Top(top), style.Left(0), style.Right(0),
 		style.Justify(style.Center)).PassThrough(true).Children(func() {
-		ui.Row().Style(style.Padding(1), style.Radius(h.metrics.RadiusModal), style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight })).Children(func() {
+		ui.Row().Style(style.Padding(1), style.Radius(h.metrics.RadiusModal),
+			style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
+			style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationToast) })).Children(func() {
 			ui.Row().Style(style.Padding(6, 12, 6, 12), style.Radius(h.metrics.RadiusModal-1), style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),
 				style.BorderWidth(1), style.BorderColor(func() style.Color { return h.pal.Get().ElevatedBorder }), style.Align(style.Center),
 				style.Gap(6)).Children(func() {

@@ -445,3 +445,225 @@ func TestDefaultMetricsConcentricInvariants(t *testing.T) {
 			HoverInDuration, HoverOutDuration, PanelDuration, TransitionDuration)
 	}
 }
+
+func TestTicket364TactileMotionBaseline(t *testing.T) {
+	if got := reflect.TypeOf(MotionParams{}).NumField(); got != 40 {
+		t.Fatalf("MotionParams fields = %d, want 40", got)
+	}
+	want := MotionParams{
+		HoverIn:              90 * time.Millisecond,
+		HoverOut:             200 * time.Millisecond,
+		PressScale:           0.985,
+		PressMaxInset:        3.0,
+		PressSettle:          220 * time.Millisecond,
+		Panel:                280 * time.Millisecond,
+		PanelBounce:          0.08,
+		SettledWidthClip:     true,
+		MatchGlide:           280 * time.Millisecond,
+		MatchBounce:          0.16,
+		TabReorder:           260 * time.Millisecond,
+		TabCloseHoverOnly:    true,
+		TabHoverReveal:       150 * time.Millisecond,
+		PaletteOpen:          240 * time.Millisecond,
+		PaletteClose:         110 * time.Millisecond,
+		PaletteBounce:        0.20,
+		PaletteScale:         0.95,
+		PaletteOffsetY:       9,
+		BackdropOpacityLight: 0.14,
+		BackdropOpacityDark:  0.42,
+		PopoverOpen:          220 * time.Millisecond,
+		PopoverClose:         95 * time.Millisecond,
+		PopoverOffsetY:       7,
+		FindSlide:            190 * time.Millisecond,
+		FindShakeAmp:         5,
+		ToastDuration:        2200 * time.Millisecond,
+		RailStep:             10,
+		RailWaveRadius:       56,
+		RailMaxWidth:         22,
+		RailResponse:         130 * time.Millisecond,
+		ScrollSpyRatio:       0.12,
+		ThemeCrossfade:       420 * time.Millisecond,
+		ThemeUseOklab:        true,
+		DigitRoll:            220 * time.Millisecond,
+		ChevronRotate:        240 * time.Millisecond,
+		SwitchSlide:          200 * time.Millisecond,
+		ShadowStrength:       1.0,
+		ReduceMotion:         false,
+		TypingFadeChrome:     false,
+		TypingQuiet:          1800 * time.Millisecond,
+	}
+	if got := DefaultMotion(); got != want {
+		t.Fatalf("DefaultMotion() = %+v, want %+v", got, want)
+	}
+	if PanelDuration != 280*time.Millisecond {
+		t.Fatalf("PanelDuration = %v, want 280ms", PanelDuration)
+	}
+	if TransitionDuration != 420*time.Millisecond {
+		t.Fatalf("TransitionDuration = %v, want 420ms", TransitionDuration)
+	}
+}
+
+func TestTicket364MotionHelpers(t *testing.T) {
+	settle := SettleSpring(280*time.Millisecond, 0.16)
+	if settle.Duration != 280*time.Millisecond || settle.Bounce != float64(float32(0.16)) {
+		t.Fatalf("SettleSpring = %+v", settle)
+	}
+	glide := GlideSpring(280 * time.Millisecond)
+	if glide.Duration != 280*time.Millisecond || glide.Bounce != 0 {
+		t.Fatalf("GlideSpring = %+v", glide)
+	}
+	motion := DefaultMotion()
+	hover := HoverTransition(motion)
+	if hover == nil || hover.Animation.Duration != motion.HoverIn || hover.ExitDuration != motion.HoverOut ||
+		!hover.Colors || !hover.Pose {
+		t.Fatalf("HoverTransition = %+v", hover)
+	}
+}
+
+func TestTicket364ClampedPressScale(t *testing.T) {
+	cases := []struct {
+		name                    string
+		width, target, maxInset float32
+		want                    float32
+	}{
+		{"target on small control", 200, 0.985, 3, 0.985},
+		{"width clamps wide control", 600, 0.985, 3, 0.99},
+		{"width clamps very wide control", 2000, 0.985, 3, 0.997},
+		{"zero max inset", 200, 0.985, 0, 1},
+		{"invalid width", 0, 0.985, 3, 1},
+		{"negative width", -10, 0.985, 3, 1},
+		{"no shrink target", 200, 1, 3, 1},
+		{"over-shrink clamps at zero", 2, -0.5, 3, 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ClampedPressScale(tc.width, tc.target, tc.maxInset)
+			if math.Abs(float64(got-tc.want)) > 1e-6 {
+				t.Fatalf("ClampedPressScale(%v, %v, %v) = %v, want %v",
+					tc.width, tc.target, tc.maxInset, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTicket364ElevationTokensAndShadows(t *testing.T) {
+	paper := RunaPaperInk.Light.Palette
+	ink := RunaPaperInk.Dark.Palette
+	exact := []struct {
+		name string
+		got  style.Color
+		want style.Color
+	}{
+		{"paper.BackdropScrim", paper.BackdropScrim, style.RGBA(0x14, 0x13, 0x12, 0.14)},
+		{"ink.BackdropScrim", ink.BackdropScrim, style.RGBA(0, 0, 0, 0.42)},
+		{"paper.ShadowAmbient", paper.ShadowAmbient, style.RGBA(0x14, 0x13, 0x12, 0.05)},
+		{"paper.ShadowKey", paper.ShadowKey, style.RGBA(0x14, 0x13, 0x12, 0.09)},
+		{"ink.ShadowAmbient", ink.ShadowAmbient, style.RGBA(0, 0, 0, 0.42)},
+		{"ink.ShadowKey", ink.ShadowKey, style.RGBA(0, 0, 0, 0.48)},
+		{"paper.WellBg", paper.WellBg, style.Hex("#EAE7DF")},
+		{"ink.WellBg", ink.WellBg, style.Hex("#121316")},
+		{"paper.AccentTintBg", paper.AccentTintBg, style.RGBA(0x2D, 0x5D, 0xA1, 0.08)},
+		{"paper.AccentTintHover", paper.AccentTintHover, style.RGBA(0x2D, 0x5D, 0xA1, 0.12)},
+		{"paper.AccentTintBorder", paper.AccentTintBorder, style.RGBA(0x2D, 0x5D, 0xA1, 0.30)},
+		{"paper.DangerTintBg", paper.DangerTintBg, style.RGBA(0xD1, 0x3B, 0x33, 0.08)},
+		{"paper.DangerTintHover", paper.DangerTintHover, style.RGBA(0xD1, 0x3B, 0x33, 0.12)},
+		{"paper.DangerTintBorder", paper.DangerTintBorder, style.RGBA(0xD1, 0x3B, 0x33, 0.30)},
+		{"paper.SwitchKnob", paper.SwitchKnob, style.Hex("#FFFFFF")},
+		{"ink.SwitchKnob", ink.SwitchKnob, style.Hex("#F0EEE9")},
+	}
+	for _, check := range exact {
+		if check.got != check.want {
+			t.Errorf("%s = %+v, want %+v", check.name, check.got, check.want)
+		}
+	}
+	for _, current := range Themes() {
+		p := current.Palette
+		if p.ActivePaneAccent != p.Accent {
+			t.Errorf("%s ActivePaneAccent = %+v, want Accent %+v", current.ID, p.ActivePaneAccent, p.Accent)
+		}
+		if p.InactivePaneOverlay.A == 0 {
+			t.Errorf("%s InactivePaneOverlay has zero alpha", current.ID)
+		}
+		if current.Dark {
+			for name, color := range map[string]style.Color{
+				"BackdropScrim": p.BackdropScrim,
+				"ShadowAmbient": p.ShadowAmbient,
+				"ShadowKey":     p.ShadowKey,
+			} {
+				if color.R != 0 || color.G != 0 || color.B != 0 {
+					t.Errorf("%s %s = %+v, want pure black RGB", current.ID, name, color)
+				}
+			}
+			if p.SwitchKnob.A != 255 {
+				t.Errorf("%s SwitchKnob alpha = %d, want opaque", current.ID, p.SwitchKnob.A)
+			}
+			if ratio := wcagContrast(p.SwitchKnob, p.Canvas); ratio < 7.0 {
+				t.Errorf("%s SwitchKnob/Canvas contrast = %.2f:1, want >= 7.0:1", current.ID, ratio)
+			}
+		}
+	}
+
+	levels := []Elevation{ElevationControl, ElevationPopover, ElevationModal, ElevationToast}
+	for _, current := range Themes() {
+		p := current.Palette
+		for _, level := range levels {
+			shadows := p.Shadows(level)
+			wantLen := 2
+			if level != ElevationControl {
+				wantLen = 3
+			}
+			if len(shadows) != wantLen {
+				t.Errorf("%s elevation %d shadows = %d, want %d", current.ID, level, len(shadows), wantLen)
+				continue
+			}
+			if shadows[0].Color != p.ShadowAmbient || shadows[1].Color != p.ShadowKey {
+				t.Errorf("%s elevation %d colors = %+v, want ambient/key tokens", current.ID, level, shadows)
+			}
+			for _, shadow := range shadows {
+				if shadow.Inset {
+					continue
+				}
+				if current.Dark && (shadow.Color.R != 0 || shadow.Color.G != 0 || shadow.Color.B != 0) {
+					t.Errorf("%s elevation %d has non-black shadow %+v", current.ID, level, shadow)
+				}
+				if !current.Dark && (shadow.Color.R != 0x14 || shadow.Color.G != 0x13 || shadow.Color.B != 0x12) {
+					t.Errorf("%s elevation %d has non-warm shadow %+v", current.ID, level, shadow)
+				}
+			}
+			wantAmbient := style.BoxShadow{Y: 1, Blur: 2, Color: p.ShadowAmbient}
+			wantKey := style.BoxShadow{Y: 1, Blur: 3, Color: p.ShadowKey}
+			switch {
+			case current.Dark && level == ElevationPopover:
+				wantAmbient.Blur = 3
+				wantKey = style.BoxShadow{Y: 8, Blur: 24, Color: p.ShadowKey}
+			case current.Dark && level == ElevationModal:
+				wantAmbient.Blur = 3
+				wantKey = style.BoxShadow{Y: 12, Blur: 32, Color: p.ShadowKey}
+			case current.Dark && level == ElevationToast:
+				wantAmbient.Blur = 3
+				wantKey = style.BoxShadow{Y: 10, Blur: 28, Color: p.ShadowKey}
+			case current.Dark && level == ElevationControl:
+				wantAmbient.Blur = 3
+				wantKey.Blur = 3
+			case !current.Dark && level == ElevationPopover:
+				wantKey = style.BoxShadow{Y: 6, Blur: 18, Color: p.ShadowKey}
+			case !current.Dark && level == ElevationModal:
+				wantKey = style.BoxShadow{Y: 10, Blur: 28, Color: p.ShadowKey}
+			case !current.Dark && level == ElevationToast:
+				wantKey = style.BoxShadow{Y: 8, Blur: 22, Color: p.ShadowKey}
+			}
+			if shadows[0] != wantAmbient {
+				t.Errorf("%s elevation %d ambient = %+v, want %+v", current.ID, level, shadows[0], wantAmbient)
+			}
+			if shadows[1] != wantKey {
+				t.Errorf("%s elevation %d key = %+v, want %+v", current.ID, level, shadows[1], wantKey)
+			}
+			if level != ElevationControl {
+				wantInset := style.BoxShadow{Y: 1, Color: p.ElevatedHighlight, Inset: true}
+				if shadows[2] != wantInset {
+					t.Errorf("%s elevation %d inset = %+v, want %+v", current.ID, level, shadows[2], wantInset)
+				}
+			}
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/keymap"
 	"github.com/KurobaRemu/Runa/internal/search"
+	"github.com/KurobaRemu/Runa/internal/theme"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
@@ -357,7 +358,7 @@ func (h *windowHost) paletteOverlay() {
 		if h.palette.open.Peek() { h.closePalette(true) }
 	})
 	ui.Box().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(0), style.Bottom(0),
-		style.Background(func() style.Color { return h.pal.Get().Text.Alpha(0.10) })).OnPointer(func(ev ui.PointerEvent) {
+		style.Background(func() style.Color { return h.pal.Get().BackdropScrim })).OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress { h.closePalette(true) }
 	}).Children(func() {
 		ui.Row().Style(style.Position(style.Absolute), style.Left(0), style.Right(0), style.Top(style.Percent(18)),
@@ -368,7 +369,8 @@ func (h *windowHost) paletteOverlay() {
 				_ = h.palette.launch.Get()
 				return h.paletteWidth()
 			}), style.Shrink(0), style.Padding(1), style.Radius(h.metrics.RadiusModal),
-				style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }))
+				style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
+				style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationModal) }))
 			outer.OnPointer(func(ui.PointerEvent) {}).KeepFocus().Children(func() {
 				ui.Column().Style(style.Width(style.Fill), style.Radius(h.metrics.RadiusModal-1),
 					style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),

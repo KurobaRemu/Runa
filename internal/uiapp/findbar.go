@@ -5,6 +5,7 @@ import (
 
 	"github.com/KurobaRemu/Runa/internal/i18n"
 	"github.com/KurobaRemu/Runa/internal/shell"
+	"github.com/KurobaRemu/Runa/internal/theme"
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
@@ -337,7 +338,8 @@ func (h *windowHost) findOverlay() {
 			if h.findBar.replaceShown.Get() { return 430 }
 			return 372
 		}), style.Padding(1), style.Radius(h.metrics.RadiusModal),
-		style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight })).Children(func() {
+		style.Background(func() style.Color { return h.pal.Get().ElevatedHighlight }),
+		style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationPopover) })).Children(func() {
 		ui.Column().Style(style.Width(style.Fill), style.Gap(4), style.Padding(8),
 			style.Radius(h.metrics.RadiusModal-1),
 			style.Background(func() style.Color { return h.pal.Get().ElevatedBg }),

@@ -582,7 +582,7 @@ func (h *windowHost) tabStrip(win *shell.WindowState, pills *[]ui.Element) {
 			for index, tab := range win.Tabs {
 				*pills = append(*pills, h.tabPill(win, tab, index, tab.ID == win.ActiveTabID))
 			}
-			h.iconButton(iconPlus, i18n.CommandNewTab, 13, 13, func() { _, _ = h.ctrl.NewTab() })
+			h.iconButton(iconPlus, i18n.CommandNewTab, 15, 15, func() { _, _ = h.ctrl.NewTab() })
 		})
 	})
 }
@@ -611,9 +611,16 @@ func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, index 
 	}
 	if active {
 		btn.Style(style.Background(func() style.Color { return h.pal.Get().ActiveTabBg }), style.BorderWidth(1),
-			style.BorderColor(func() style.Color { return h.pal.Get().ActiveTabBorder }))
+			style.BorderColor(func() style.Color { return h.pal.Get().ActiveTabBorder }),
+			style.Shadow(func() []style.BoxShadow { return h.pal.Get().Shadows(theme.ElevationControl) }))
 	} else {
-		btn.Style(style.Background(style.Transparent), style.Hover(style.Background(style.Palette.SurfaceHover)))
+		btn.Style(style.Background(style.Transparent),
+			style.Dynamic(func() style.Attr {
+				return style.Of(
+					style.Hover(style.Background(h.pal.Get().StateHover)),
+					style.Pressed(style.Background(h.pal.Get().StatePressed)),
+				)
+			}))
 	}
 	payload := tabDragPayload{SrcWinID: h.id, TabID: tab.ID, Title: title}
 	btn.OnPointer(func(ev ui.PointerEvent) {
@@ -664,7 +671,13 @@ func (h *windowHost) tabPill(win *shell.WindowState, tab *shell.TabState, index 
 		closeBtn := ui.ButtonBase().Label(tip).Tooltip(tip).OnClick(func() { h.closeTab(tab.ID) }).KeepFocus().Style(
 			style.Width(16), style.Height(16), style.Radius(4), style.Shrink(0),
 			style.Direction(style.Horizontal), style.Align(style.Center), style.Justify(style.Center),
-			style.Background(style.Transparent), style.Hover(style.Background(style.Palette.SurfaceHover)))
+			style.Background(style.Transparent),
+			style.Dynamic(func() style.Attr {
+				return style.Of(
+					style.Hover(style.Background(h.pal.Get().StateHover)),
+					style.Pressed(style.Background(h.pal.Get().StatePressed)),
+				)
+			}))
 		closeBtn.Children(func() {
 			ui.Icon(iconClose).Style(style.Width(8), style.Height(8),
 				style.TextColor(func() style.Color {
@@ -739,7 +752,7 @@ func (h *windowHost) commitRename() {
 func (h *windowHost) collapsedChrome() {
 	ui.Row().Style(style.Position(style.Absolute), style.Left(h.chromeLeft(10, 10)), style.Top(0), style.Bottom(0),
 		style.Align(style.Center)).Children(func() {
-		h.iconButton(iconSidebar, i18n.ToolbarToggleSidebar, 16, 13, func() { h.ctrl.ToggleSidebarIn(h.id) })
+		h.iconButton(iconSidebar, i18n.ToolbarToggleSidebar, 15, 15, func() { h.ctrl.ToggleSidebarIn(h.id) })
 	})
 }
 
@@ -759,8 +772,8 @@ func (h *windowHost) topActions(win *shell.WindowState) {
 		}
 		ui.Row().Style(style.Position(style.Absolute), style.Right(11), style.Top(0), style.Bottom(0),
 			style.Align(style.Center), style.Gap(2)).Children(func() {
-			h.iconButtonSelected(iconSource, i18n.ToolbarSourceMode, 16, 13, source, h.ctrl.ToggleSourceMode)
-			h.iconButtonSelected(iconSplit, i18n.ToolbarSplitView, 14, 14, multi, h.ctrl.SplitDual)
+			h.iconButtonSelected(iconSource, i18n.ToolbarSourceMode, 15, 15, source, h.ctrl.ToggleSourceMode)
+			h.iconButtonSelected(iconSplit, i18n.ToolbarSplitView, 15, 15, multi, h.ctrl.SplitDual)
 			icon := iconMoon
 			if h.theme.Dark {
 				icon = iconSun
@@ -776,16 +789,25 @@ func (a *App) iconButton(icon *ui.SVG, key i18n.Key, w, h float32, fn func()) {
 
 func (a *App) iconButtonSelected(icon *ui.SVG, key i18n.Key, w, h float32, selected bool, fn func()) {
 	tip := i18n.T(a.ctrl.Language(), key)
-	b := ui.ButtonBase().Label(tip).Tooltip(tip).OnClick(fn).KeepFocus().Style(style.Width(26), style.Height(24),
+	b := ui.ButtonBase().Label(tip).Tooltip(tip).OnClick(fn).KeepFocus().Group().Style(style.Width(26), style.Height(24),
 		style.Radius(a.metrics.RadiusInner), style.Direction(style.Horizontal), style.Align(style.Center),
 		style.Justify(style.Center), style.Shrink(0),
-		style.Background(func() style.Color {
+		style.Dynamic(func() style.Attr {
+			pal := a.pal.Get()
+			background := style.Transparent
 			if selected {
-				return a.pal.Get().StateSelected
+				background = pal.StateSelected
 			}
-			return style.Transparent
-		}),
-		style.Hover(style.Background(style.Palette.SurfaceHover)), style.Pressed(style.Background(style.Palette.SurfacePressed)))
+			hover := pal.StateHover
+			if selected {
+				hover = pal.StateSelected
+			}
+			return style.Of(
+				style.Background(background),
+				style.Hover(style.Background(hover)),
+				style.Pressed(style.Background(pal.StatePressed)),
+			)
+		}))
 	b.Children(func() {
 		ui.Icon(icon).Style(style.Width(w), style.Height(h),
 			style.TextColor(func() style.Color {
@@ -794,7 +816,12 @@ func (a *App) iconButtonSelected(icon *ui.SVG, key i18n.Key, w, h float32, selec
 				}
 				return a.pal.Get().TopBarIconRest
 			}),
-			style.Hover(style.TextColor(style.Palette.Text)))
+			style.Dynamic(func() style.Attr {
+				if selected {
+					return style.GroupHover(style.TextColor(a.pal.Get().Text))
+				}
+				return style.GroupHover(style.TextColor(a.pal.Get().TopBarIconHover))
+			}))
 	})
 }
 
